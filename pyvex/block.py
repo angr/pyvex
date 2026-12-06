@@ -48,6 +48,7 @@ class IRSB(VEXObject):
     :ivar bool direct_next: Whether this block ends with a direct (not indirect) jump or branch
     :ivar int size:         The size of this block in bytes
     :ivar int addr:         The address of this basic block, i.e. the address in the first IMark
+    :ivar bool uses_x87_stack: Whether this block reads or updates the x87 register stack
     """
 
     __slots__ = [
@@ -58,6 +59,7 @@ class IRSB(VEXObject):
         "_tyenv",
         "jumpkind",
         "is_noop_block",
+        "uses_x87_stack",
         "_direct_next",
         "_size",
         "_instructions",
@@ -138,6 +140,7 @@ class IRSB(VEXObject):
         self._instructions: int | None = None
         self._exit_statements: tuple[tuple[int, int, IRStmt], ...] | None = None
         self.is_noop_block: bool = False
+        self.uses_x87_stack: bool = False
         self.default_exit_target = None
         self.data_refs = ()
         self.const_vals = ()
@@ -283,6 +286,7 @@ class IRSB(VEXObject):
         self._size = new_size
         self._instructions = new_instructions
         self._direct_next = new_direct_next
+        self.uses_x87_stack = self.uses_x87_stack or extendwith.uses_x87_stack
 
         # TODO: Change exit_statements, data_references, etc.
 
@@ -558,6 +562,7 @@ class IRSB(VEXObject):
         self.jumpkind = get_enum_from_int(c_irsb.jumpkind, "IRJumpKind")
         self._size = lift_r.size
         self.is_noop_block = lift_r.is_noop_block == 1
+        self.uses_x87_stack = lift_r.uses_x87_stack == 1
         self._instructions = lift_r.insts
         self._instruction_addresses = tuple(itertools.islice(lift_r.inst_addrs, lift_r.insts))
 
@@ -633,6 +638,7 @@ class IRSB(VEXObject):
             exit_statements=irsb.exit_statements,
             default_exit_target=irsb.default_exit_target,
         )
+        self.uses_x87_stack = irsb.uses_x87_stack
 
 
 class IRTypeEnv(VEXObject):

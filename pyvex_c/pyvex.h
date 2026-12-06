@@ -54,6 +54,8 @@ typedef struct _VEXLiftResult {
 	IRSB* irsb;
 	Int size;
 	Bool is_noop_block;
+	// Whether the block reads or updates the x87 register stack
+	Bool uses_x87_stack;
 	// Conditional exits
 	Int exit_count;
 	ExitInfo exits[MAX_EXITS];
