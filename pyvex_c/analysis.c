@@ -5,6 +5,8 @@
 #include <string.h>
 #include <libvex_guest_arm.h>
 #include <libvex_guest_mips32.h>
+#include <libvex_guest_x86.h>
+#include <libvex_guest_amd64.h>
 
 #include "pyvex.h"
 
@@ -994,4 +996,80 @@ void get_is_noop_block(
 	}
 
 	lift_r->is_noop_block = False;
+}
+
+// Dirty helpers that reload or reinitialize the x87 state. Each name follows "dirtyhelper_" in the name of the callee.
+static const char *x87_state_helpers[] = {
+	"FLDENV",
+	"FRSTOR",
+	"FRSTORS",
+	"FXRSTOR",
+	"XRSTOR_COMPONENT_0",
+	"FINIT",
+	"FSAVE",
+	"FNSAVE",
+	"FNSAVES",
+};
+
+static Bool is_x87_state_helper(const HChar *name) {
+	const char *marker = "dirtyhelper_";
+	const char *suffix = strstr(name, marker);
+	if (suffix == NULL) {
+		return False;
+	}
+	suffix += strlen(marker);
+	for (size_t i = 0; i < sizeof(x87_state_helpers) / sizeof(x87_state_helpers[0]); ++i) {
+		if (strcmp(suffix, x87_state_helpers[i]) == 0) {
+			return True;
+		}
+	}
+	return False;
+}
+
+/* Determine if the VEX block reads or updates the x87 register stack */
+void get_uses_x87_stack(
+	IRSB *irsb, VEXLiftResult *lift_r, VexArch guest
+) {
+	// the block uses the x87 register stack if it writes to ftop, reads an x87 register or an x87 tag relative to
+	// ftop, or calls a dirty helper that reloads or reinitializes the x87 state.
+	Int ftop_offset, fpreg_offset, fptag_offset;
+
+	lift_r->uses_x87_stack = False;
+	if (guest == VexArchX86) {
+		ftop_offset = offsetof(VexGuestX86State, guest_FTOP);
+		fpreg_offset = offsetof(VexGuestX86State, guest_FPREG);
+		fptag_offset = offsetof(VexGuestX86State, guest_FPTAG);
+	} else if (guest == VexArchAMD64) {
+		ftop_offset = offsetof(VexGuestAMD64State, guest_FTOP);
+		fpreg_offset = offsetof(VexGuestAMD64State, guest_FPREG);
+		fptag_offset = offsetof(VexGuestAMD64State, guest_FPTAG);
+	} else {
+		return;
+	}
+
+	for (int i = 0; i < irsb->stmts_used; ++i) {
+		IRStmt *stmt = irsb->stmts[i];
+		if (stmt->tag == Ist_Put) {
+			Int offset = stmt->Ist.Put.offset;
+			Int size = sizeofIRType(typeOfIRExpr(irsb->tyenv, stmt->Ist.Put.data));
+			if (offset < ftop_offset + 4 && ftop_offset < offset + size) {
+				lift_r->uses_x87_stack = True;
+				return;
+			}
+		} else if (stmt->tag == Ist_WrTmp) {
+			IRExpr *data = stmt->Ist.WrTmp.data;
+			if (data->tag == Iex_GetI) {
+				Int base = data->Iex.GetI.descr->base;
+				if (base == fpreg_offset || base == fptag_offset) {
+					lift_r->uses_x87_stack = True;
+					return;
+				}
+			}
+		} else if (stmt->tag == Ist_Dirty) {
+			if (is_x87_state_helper(stmt->Ist.Dirty.details->cee->name)) {
+				lift_r->uses_x87_stack = True;
+				return;
+			}
+		}
+	}
 }

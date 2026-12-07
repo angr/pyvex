@@ -8,5 +8,6 @@ void zero_division_side_exits(IRSB* irsb);
 void get_exits_and_inst_addrs(IRSB *irsb, VEXLiftResult *lift_r);
 void get_default_exit_target(IRSB *irsb, VEXLiftResult *lift_r);
 void get_is_noop_block(IRSB *irsb, VEXLiftResult *lift_r);
+void get_uses_x87_stack(IRSB *irsb, VEXLiftResult *lift_r, VexArch guest);
 void execute_irsb(IRSB *irsb, VEXLiftResult *lift_r, VexArch guest, Bool load_from_ro_regions, Bool collect_data_refs, Bool const_prop);
 Addr get_value_from_const_expr(IRConst* con);
