@@ -8,6 +8,7 @@ assembled with gcc; each entry is (encoding hex, objdump mnemonic).
 
 import json
 import os
+import re
 import unittest
 
 import pyvex
@@ -121,6 +122,56 @@ class TestAVX512Lifting(unittest.TestCase):
     def test_ternlog(self):
         # vpternlogd $0xca, %zmm2, %zmm1, %zmm0
         assert "Ternlog32x16" in str(lift("62f3754825c2ca"))
+
+    def test_immediate_rotates_use_vector_shifts(self):
+        # the first operand of the OR is the shift in the direction of the rotation
+        for encoding, first, second, or_, pieces in (
+            # vprord $7, %zmm1, %zmm0
+            ("62f17d4872c107", "ShrN32x8(t{},0x07)", "ShlN32x8(t{},0x19)", "OrV256", 2),
+            # vprold $7, %ymm1, %ymm0
+            ("62f17d2872c907", "ShlN32x8(t{},0x07)", "ShrN32x8(t{},0x19)", "OrV256", 1),
+            # vprorq $7, %xmm1, %xmm0
+            ("62f1fd0872c107", "ShrN64x2(t{},0x07)", "ShlN64x2(t{},0x39)", "OrV128", 1),
+            # vprolq $9, %zmm1, %zmm0
+            ("62f1fd4872c909", "ShlN64x4(t{},0x09)", "ShrN64x4(t{},0x37)", "OrV256", 2),
+            # vprord $7, (%rsi){1to16}, %zmm0
+            ("62f17d58720607", "ShrN32x8(t{},0x07)", "ShlN32x8(t{},0x19)", "OrV256", 2),
+        ):
+            irsb = lift(encoding)
+            assert irsb.typecheck(), encoding
+            text = str(irsb)
+            assert text.count("Shr") == pieces and text.count("Shl") == pieces, encoding
+            rotates = re.findall(rf"{or_}\(t(\d+),t(\d+)\)", text)
+            assert len(rotates) == pieces, encoding
+            for first_tmp, second_tmp in rotates:
+                # both shifts of a piece read the same temporary
+                source = re.search(rf"t{first_tmp} = " + re.escape(first).replace(r"\{\}", r"(\d+)"), text)
+                assert source is not None, encoding
+                assert f"t{second_tmp} = " + second.format(source.group(1)) in text, encoding
+
+    def test_immediate_rotate_by_lane_width_copies_the_source(self):
+        # vprord $32, %zmm1, %zmm0
+        text = str(lift("62f17d4872c120"))
+        assert "PUT(zmm0)" in text
+        assert "Shr" not in text
+        assert "Shl" not in text
+
+    def test_immediate_rotate_masking(self):
+        # vprolq $9, %zmm1, %zmm0{%k1}
+        text = str(lift("62f1fd4972c909"))
+        assert "ShlN64x4" in text
+        assert "ExpandBitsToV512" in text
+        assert "GET:V512(zmm0)" in text
+        # vprolq $9, %zmm1, %zmm0{%k1}{z}
+        text = str(lift("62f1fdc972c909"))
+        assert "ShlN64x4" in text
+        assert "ExpandBitsToV512" in text
+        assert "GET:V512(zmm0)" not in text
+
+    def test_variable_rotates_stay_per_lane(self):
+        # vprorvd %zmm2, %zmm1, %zmm0
+        text = str(lift("62f2754814c2"))
+        assert text.count("Shr32(") == 16
 
     def test_unimplemented_evex_is_a_clean_decode_failure(self):
         """An opcode absent from the instruction table must not crash.
