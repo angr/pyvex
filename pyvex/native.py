@@ -50,11 +50,11 @@ def _parse_ffi_str():
     pickle_output = pickle.dumps(cache)
     with tempfile.NamedTemporaryFile(delete=False) as f:
         f.write(pickle_output)
-        try:
-            os.rename(f.name, cache_location)
-        except OSError:
-            # On windows, multiple processes might try to write to the same cache file simultaneously.
-            pass
+    try:
+        os.rename(f.name, cache_location)
+    except OSError:
+        # On windows, multiple processes might try to write to the same cache file simultaneously.
+        pass
 
 
 def _find_c_lib():
