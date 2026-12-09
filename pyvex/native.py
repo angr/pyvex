@@ -29,7 +29,9 @@ def _parse_ffi_str():
         # load the cache
         with open(cache_location, "rb") as f:
             stat = os.stat(f.fileno())
-            if (isinstance(uid, int) and stat.st_uid != uid) or stat.st_mode & 0o022:
+            # Windows reports every writable file as group-writable and world-writable
+            writable_by_others = sys.platform != "win32" and stat.st_mode & 0o022
+            if (isinstance(uid, int) and stat.st_uid != uid) or writable_by_others:
                 log.warning("Cannot load cache file; it's owned by another user or world-writable")
                 cache = None
             else:
