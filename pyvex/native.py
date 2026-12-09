@@ -48,9 +48,10 @@ def _parse_ffi_str():
         "_int_constants": ffi._parser._int_constants,
     }
     pickle_output = pickle.dumps(cache)
-    with open(cache_location, "wb") as f:
+    with tempfile.NamedTemporaryFile(delete=False) as f:
+        f.write(pickle_output)
         try:
-            f.write(pickle_output)
+            os.rename(f.name, cache_location)
         except OSError:
             # On windows, multiple processes might try to write to the same cache file simultaneously.
             pass
