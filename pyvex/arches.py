@@ -1,7 +1,7 @@
 from ._register_info import REGISTER_OFFSETS
 from .enums import default_vex_archinfo, vex_endness_from_string
+from .native import pvc
 from .types import Register
-from .vex_ffi import guest_offsets
 
 
 class PyvexArch:
@@ -30,7 +30,7 @@ class PyvexArch:
             "MIPSN32": "VexArchMIPS64",
             "RISCV64": "VexArchRISCV64",
         }[name]
-        self.ip_offset = guest_offsets[
+        self.ip_offset = pvc.guest_offsets[
             (
                 self.vex_name_small,
                 {
@@ -60,7 +60,7 @@ class PyvexArch:
         return self.vex_arch[7:].lower()
 
     def translate_register_name(self, offset, size=None):  # pylint: disable=unused-argument
-        for (arch, reg), offset2 in guest_offsets.items():
+        for (arch, reg), offset2 in pvc.guest_offsets.items():
             if arch == self.vex_name_small and offset2 == offset:
                 return reg
         for (arch, reg), offset2 in REGISTER_OFFSETS.items():
@@ -70,8 +70,8 @@ class PyvexArch:
 
     def get_register_offset(self, name: str) -> int:
         arch_reg_tuple = (self.vex_name_small, name)
-        if arch_reg_tuple in guest_offsets:
-            return guest_offsets[arch_reg_tuple]
+        if arch_reg_tuple in pvc.guest_offsets:
+            return pvc.guest_offsets[arch_reg_tuple]
         elif arch_reg_tuple in REGISTER_OFFSETS:
             return REGISTER_OFFSETS[arch_reg_tuple]
         else:

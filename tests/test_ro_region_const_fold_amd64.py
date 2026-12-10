@@ -25,7 +25,7 @@ class TestRoRegionConstFoldAmd64(unittest.TestCase):
 
     def _lift_with_region(self, code: bytes) -> pyvex.IRSB:
         region = struct.pack("<Q", TARGET)
-        buf = pyvex.ffi.from_buffer(region)
+        buf = region
         assert pyvex.pvc.register_readonly_region(SLOT_ADDR, len(region), buf)
         try:
             return pyvex.lift(
@@ -73,13 +73,13 @@ class TestRoRegionConstFoldAmd64(unittest.TestCase):
             (0x1_4000_3000, b"\x22" * 16),
         ]
         region = struct.pack("<Q", TARGET)
-        buf = pyvex.ffi.from_buffer(region)
-        decoy_bufs = [pyvex.ffi.from_buffer(bytearray(d)) for _, d in decoys]
+        buf = region
+        decoy_bufs = [bytearray(d) for _, d in decoys]
         for (addr, d), db in zip(decoys, decoy_bufs):
             assert pyvex.pvc.register_readonly_region(addr, len(d), db)
         assert pyvex.pvc.register_readonly_region(SLOT_ADDR, len(region), buf)
         # and one above, to exercise the append fast-path after the target region
-        tail = pyvex.ffi.from_buffer(bytearray(b"\x33" * 16))
+        tail = bytearray(b"\x33" * 16)
         assert pyvex.pvc.register_readonly_region(0x1_4000_9000, 16, tail)
         try:
             irsb = pyvex.lift(
@@ -103,9 +103,9 @@ class TestRoRegionConstFoldAmd64(unittest.TestCase):
         region = struct.pack("<Q", TARGET)
         for _ in range(4):
             bufs = [
-                (0x1_4000_0000, len(decoy_lo), pyvex.ffi.from_buffer(decoy_lo)),
-                (SLOT_ADDR, len(region), pyvex.ffi.from_buffer(region)),
-                (0x1_4000_9000, len(decoy_hi), pyvex.ffi.from_buffer(decoy_hi)),
+                (0x1_4000_0000, len(decoy_lo), decoy_lo),
+                (SLOT_ADDR, len(region), region),
+                (0x1_4000_9000, len(decoy_hi), decoy_hi),
             ]
             for addr, size, buf in bufs:
                 assert pyvex.pvc.register_readonly_region(addr, size, buf)

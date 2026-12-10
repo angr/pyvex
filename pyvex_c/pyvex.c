@@ -88,6 +88,15 @@ void clear_log() {
 	}
 }
 
+const char *get_log(size_t *size) {
+	*size = msg_current_size;
+	return msg_buffer;
+}
+
+void set_log_level(int level) {
+	log_level = level;
+}
+
 static Bool chase_into_ok(void *closureV, Addr addr64) {
 	return False;
 }

@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING
 from .const import U8, U16, U32, U64, IRConst, get_type_size
 from .enums import IRCallee, IRRegArray, VEXObject, get_enum_from_int, get_int_from_enum
 from .errors import PyVEXError
-from .native import ffi, pvc
+from .native import pvc
 
 if TYPE_CHECKING:
     from .block import IRTypeEnv
@@ -101,7 +101,7 @@ class IRExpr(VEXObject):
 
     @staticmethod
     def _from_c(c_expr) -> IRExpr | None:
-        if c_expr == ffi.NULL or c_expr[0] == ffi.NULL:
+        if c_expr is None:
             return None
 
         try:
@@ -683,14 +683,7 @@ class CCall(IRExpr):
 
     @staticmethod
     def _from_c(c_expr):
-        i = 0
-        args = []
-        while True:
-            arg = c_expr.Iex.CCall.args[i]
-            if arg == ffi.NULL:
-                break
-            args.append(IRExpr._from_c(arg))
-            i += 1
+        args = [IRExpr._from_c(arg) for arg in c_expr.Iex.CCall.args]
 
         return CCall(
             get_enum_from_int(c_expr.Iex.CCall.retty, "IRType"), IRCallee._from_c(c_expr.Iex.CCall.cee), tuple(args)
@@ -712,23 +705,16 @@ def _request_op_type_from_cache(op):
 
 
 def _request_op_type_from_libvex(op):
-    Ity_INVALID = 0x1100  # as defined in enum IRType in VEX
-
-    res_ty = ffi.new("IRType *")
-    arg_tys = [ffi.new("IRType *") for _ in range(4)]
-    # initialize all IRTypes to Ity_INVALID
-    for arg in arg_tys:
-        arg[0] = Ity_INVALID
-    pvc.typeOfPrimop(get_int_from_enum(op), res_ty, *arg_tys)
-    arg_ty_vals = [a[0] for a in arg_tys]
+    # the types of the arguments that the op does not take are left as Ity_INVALID
+    res_ty, *arg_ty_vals = pvc.typeOfPrimop(get_int_from_enum(op))
 
     try:
-        numargs = arg_ty_vals.index(Ity_INVALID)
+        numargs = arg_ty_vals.index(pvc.Ity_INVALID)
     except ValueError:
         numargs = 4
     args_tys_list = [get_enum_from_int(arg_ty_vals[i], "IRType") for i in range(numargs)]
 
-    op_ty_sig = (get_enum_from_int(res_ty[0], "IRType"), tuple(args_tys_list))
+    op_ty_sig = (get_enum_from_int(res_ty, "IRType"), tuple(args_tys_list))
     op_signatures[op] = op_ty_sig
     return op_ty_sig
 
