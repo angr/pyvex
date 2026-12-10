@@ -4,7 +4,7 @@ from abc import ABC
 
 from .enums import VEXObject, get_enum_from_int
 from .errors import PyVEXError
-from .native import ffi, pvc
+from .native import ffi
 
 
 # IRConst hierarchy
@@ -14,7 +14,6 @@ class IRConst(VEXObject, ABC):
     type: str
     size: int
     tag: str
-    c_constructor = None
     _value: int
 
     def pp(self):
@@ -38,17 +37,6 @@ class IRConst(VEXObject, ABC):
 
     _translate = _from_c
 
-    @classmethod
-    def _to_c(cls, const):
-        # libvex throws an exception when constructing a U1 with a value other than 0 or 1
-        if const.tag == "Ico_U1" and const.value not in (0, 1):
-            raise PyVEXError("Invalid U1 value: %d" % const.value)
-
-        try:
-            return cls.c_constructor(const.value)
-        except KeyError:
-            raise PyVEXError("Unknown/unsupported IRConstTag %s]n" % const.tag)
-
     def __eq__(self, other):
         if not isinstance(other, type(self)):
             return False
@@ -65,7 +53,6 @@ class U1(IRConst):
     size = 1
     tag = "Ico_U1"
     op_format = "1"
-    c_constructor = pvc.IRConst_U1
 
     def __init__(self, value):
         self._value = value
@@ -85,7 +72,6 @@ class U8(IRConst):
     size = 8
     tag = "Ico_U8"
     op_format = "8"
-    c_constructor = pvc.IRConst_U8
 
     def __init__(self, value):
         self._value = value
@@ -108,7 +94,6 @@ class U16(IRConst):
     size = 16
     tag = "Ico_U16"
     op_format = "16"
-    c_constructor = pvc.IRConst_U16
 
     def __init__(self, value):
         self._value = value
@@ -136,7 +121,6 @@ class U32(IRConst):
     size = 32
     tag = "Ico_U32"
     op_format = "32"
-    c_constructor = pvc.IRConst_U32
 
     def __init__(self, value: int):
         self._value = value
@@ -164,7 +148,6 @@ class U64(IRConst):
     size = 64
     tag = "Ico_U64"
     op_format = "64"
-    c_constructor = pvc.IRConst_U64
 
     def __init__(self, value):
         self._value = value
@@ -217,7 +200,6 @@ class F32(IRConst):
     type = "Ity_F32"
     tag = "Ico_F32"
     op_format = "F32"
-    c_constructor = pvc.IRConst_F32
     size = 32
 
     def __init__(self, value):
@@ -237,7 +219,6 @@ class F32i(IRConst):
     type = "Ity_F32"
     tag = "Ico_F32i"
     op_format = "F32"
-    c_constructor = pvc.IRConst_F32i
     size = 32
 
     def __init__(self, value):
@@ -257,7 +238,6 @@ class F64(IRConst):
     type = "Ity_F64"
     tag = "Ico_F64"
     op_format = "F64"
-    c_constructor = pvc.IRConst_F64
     size = 64
 
     def __init__(self, value):
@@ -277,7 +257,6 @@ class F64i(IRConst):
     type = "Ity_F64"
     tag = "Ico_F64i"
     op_format = "F64"
-    c_constructor = pvc.IRConst_F64i
     size = 64
 
     def __init__(self, value):
@@ -297,7 +276,6 @@ class V128(IRConst):
     type = "Ity_V128"
     tag = "Ico_V128"
     op_format = "V128"
-    c_constructor = pvc.IRConst_V128
     size = 128
 
     def __init__(self, value):
@@ -324,7 +302,6 @@ class V256(IRConst):
     type = "Ity_V256"
     tag = "Ico_V256"
     op_format = "V256"
-    c_constructor = pvc.IRConst_V256
     size = 256
 
     def __init__(self, value):
@@ -350,7 +327,6 @@ class V512(IRConst):
     type = "Ity_V512"
     tag = "Ico_V512"
     op_format = "V512"
-    c_constructor = getattr(pvc, "IRConst_V512", None)
     size = 512
 
     def __init__(self, value):

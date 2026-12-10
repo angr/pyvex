@@ -61,17 +61,6 @@ class IRCallee(VEXObject):
             c_callee.mcx_mask,
         )
 
-    @staticmethod
-    def _to_c(callee):  # pylint: disable=unused-argument
-        raise TypeError(
-            "This doesn't work! Please invent a way to get the correct address for the named function from pyvex_c."
-        )
-        # c_callee = pvc.mkIRCallee(callee.regparms,
-        #                          callee.name.encode(),
-        #                          ffi.cast("void *", callee.addr))
-        # c_callee.mcx_mask = callee.mcx_mask
-        # return c_callee
-
 
 class IRRegArray(VEXObject):
     """
@@ -97,10 +86,6 @@ class IRRegArray(VEXObject):
     @staticmethod
     def _from_c(c_arr):
         return IRRegArray(c_arr.base, get_enum_from_int(c_arr.elemTy, "IRType"), c_arr.nElems)
-
-    @staticmethod
-    def _to_c(arr):
-        return pvc.mkIRRegArray(arr.base, get_int_from_enum(arr.elemTy), arr.nElems)
 
 
 ints_to_enums: dict[int, str] = {}

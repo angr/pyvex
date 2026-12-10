@@ -111,13 +111,6 @@ class IRExpr(VEXObject):
 
     _translate = _from_c
 
-    @staticmethod
-    def _to_c(expr):
-        try:
-            return tag_to_expr_class(expr.tag)._to_c(expr)
-        except KeyError:
-            raise PyVEXError("Unknown/unsupported IRExprTag %s\n" % expr.tag)
-
     def typecheck(self, tyenv):
         return self.result_type(tyenv)
 
@@ -141,10 +134,6 @@ class Binder(IRExpr):
     def _from_c(c_expr):
         return Binder(c_expr.iex.Binder.binder)
 
-    @staticmethod
-    def _to_c(expr):
-        return pvc.IRExpr_Binder(expr.binder)
-
     def result_type(self, tyenv):
         return "Ity_INVALID"
 
@@ -161,10 +150,6 @@ class VECRET(IRExpr):
     def _from_c(c_expr):
         return VECRET()
 
-    @staticmethod
-    def _to_c(expr):
-        return pvc.IRExpr_VECRET()
-
     def result_type(self, tyenv):
         return "Ity_INVALID"
 
@@ -180,10 +165,6 @@ class GSPTR(IRExpr):
     @staticmethod
     def _from_c(c_expr):
         return GSPTR()
-
-    @staticmethod
-    def _to_c(expr):
-        return pvc.IRExpr_GSPTR()
 
     def result_type(self, tyenv):
         return "Ity_INVALID"
@@ -221,10 +202,6 @@ class GetI(IRExpr):
         bias = c_expr.Iex.GetI.bias
         return GetI(descr, ix, bias)
 
-    @staticmethod
-    def _to_c(expr):
-        return pvc.IRExpr_GetI(IRRegArray._to_c(expr.descr), IRExpr._to_c(expr.ix), expr.bias)
-
     def result_type(self, tyenv):
         return self.descr.elemTy
 
@@ -252,10 +229,6 @@ class RdTmp(IRExpr):
     def _from_c(c_expr):
         tmp = c_expr.Iex.RdTmp.tmp
         return RdTmp.get_instance(tmp)
-
-    @staticmethod
-    def _to_c(expr):
-        return pvc.IRExpr_RdTmp(expr.tmp)
 
     @staticmethod
     def get_instance(tmp):
@@ -314,10 +287,6 @@ class Get(IRExpr):
     def _from_c(c_expr):
         return Get(c_expr.Iex.Get.offset, get_enum_from_int(c_expr.Iex.Get.ty, "IRType"))
 
-    @staticmethod
-    def _to_c(expr):
-        return pvc.IRExpr_Get(expr.offset, expr.ty_int)
-
     def result_type(self, tyenv):
         return self.ty
 
@@ -361,10 +330,6 @@ class Qop(IRExpr):
                 ]
             ],
         )
-
-    @staticmethod
-    def _to_c(expr):
-        return pvc.IRExpr_Qop(get_int_from_enum(expr.op), *[IRExpr._to_c(arg) for arg in expr.args])
 
     def result_type(self, tyenv):
         return get_op_retty(self.op)
@@ -425,10 +390,6 @@ class Triop(IRExpr):
                 for arg in [c_expr.Iex.Triop.details.arg1, c_expr.Iex.Triop.details.arg2, c_expr.Iex.Triop.details.arg3]
             ],
         )
-
-    @staticmethod
-    def _to_c(expr):
-        return pvc.IRExpr_Triop(get_int_from_enum(expr.op), *[IRExpr._to_c(arg) for arg in expr.args])
 
     def result_type(self, tyenv):
         return get_op_retty(self.op)
@@ -491,10 +452,6 @@ class Binop(IRExpr):
             op_int=c_expr.Iex.Binop.op,
         )
 
-    @staticmethod
-    def _to_c(expr):
-        return pvc.IRExpr_Binop(get_int_from_enum(expr.op), *[IRExpr._to_c(arg) for arg in expr.args])
-
     def result_type(self, tyenv):
         return get_op_retty(self.op)
 
@@ -541,10 +498,6 @@ class Unop(IRExpr):
     @staticmethod
     def _from_c(c_expr):
         return Unop(get_enum_from_int(c_expr.Iex.Unop.op, "IROp"), [IRExpr._from_c(c_expr.Iex.Unop.arg)])
-
-    @staticmethod
-    def _to_c(expr):
-        return pvc.IRExpr_Unop(get_int_from_enum(expr.op), IRExpr._to_c(expr.args[0]))
 
     def result_type(self, tyenv):
         return get_op_retty(self.op)
@@ -595,10 +548,6 @@ class Load(IRExpr):
             IRExpr._from_c(c_expr.Iex.Load.addr),
         )
 
-    @staticmethod
-    def _to_c(expr):
-        return pvc.IRExpr_Load(get_int_from_enum(expr.end), get_int_from_enum(expr.ty), IRExpr._to_c(expr.addr))
-
     def result_type(self, tyenv):
         return self.ty
 
@@ -635,10 +584,6 @@ class Const(IRExpr):
     def _from_c(c_expr):
         con = IRConst._from_c(c_expr.Iex.Const.con)
         return Const.get_instance(con)
-
-    @staticmethod
-    def _to_c(expr):
-        return pvc.IRExpr_Const(IRConst._to_c(expr.con))
 
     @staticmethod
     def get_instance(con):
@@ -682,10 +627,6 @@ class ITE(IRExpr):
             IRExpr._from_c(c_expr.Iex.ITE.iffalse),
             IRExpr._from_c(c_expr.Iex.ITE.iftrue),
         )
-
-    @staticmethod
-    def _to_c(expr):
-        return pvc.IRExpr_ITE(IRExpr._to_c(expr.cond), IRExpr._to_c(expr.iftrue), IRExpr._to_c(expr.iffalse))
 
     def result_type(self, tyenv):
         return self.iftrue.result_type(tyenv)
@@ -754,12 +695,6 @@ class CCall(IRExpr):
         return CCall(
             get_enum_from_int(c_expr.Iex.CCall.retty, "IRType"), IRCallee._from_c(c_expr.Iex.CCall.cee), tuple(args)
         )
-
-    @staticmethod
-    def _to_c(expr):
-        args = [IRExpr._to_c(arg) for arg in expr.args]
-        mkIRExprVec = getattr(pvc, "mkIRExprVec_%d" % len(args))
-        return pvc.IRExpr_CCall(IRCallee._to_c(expr.cee), get_int_from_enum(expr.retty), mkIRExprVec(*args))
 
     def result_type(self, tyenv):
         return self.retty

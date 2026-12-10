@@ -10,7 +10,6 @@ from .data_ref import DataRef
 from .enums import VEXObject
 from .errors import SkipStatementsError
 from .expr import Const, RdTmp
-from .native import pvc
 from .stmt import (
     CAS,
     LLSC,
@@ -22,7 +21,6 @@ from .stmt import (
     LoadG,
     WrTmp,
     get_enum_from_int,
-    get_int_from_enum,
 )
 from .types import Arch
 
@@ -686,13 +684,6 @@ class IRTypeEnv(VEXObject):
     @staticmethod
     def _from_c(arch, c_tyenv):
         return IRTypeEnv(arch, [get_enum_from_int(c_tyenv.types[t], "IRType") for t in range(c_tyenv.types_used)])
-
-    @staticmethod
-    def _to_c(tyenv):
-        c_tyenv = pvc.emptyIRTypeEnv()
-        for ty in tyenv.types:
-            pvc.newIRTemp(c_tyenv, get_int_from_enum(ty))
-        return c_tyenv
 
     def typecheck(self):
         for ty in self.types:
