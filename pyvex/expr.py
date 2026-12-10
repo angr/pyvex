@@ -139,7 +139,7 @@ class Binder(IRExpr):
 
     @staticmethod
     def _from_c(c_expr):
-        return Binder(c_expr.iex.Binder.binder)
+        return Binder(c_expr.Iex.Binder.binder)
 
     @staticmethod
     def _to_c(expr):

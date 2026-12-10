@@ -3,6 +3,7 @@
 #ifndef __VEXIR_H
 #define __VEXIR_H
 
+#include <stddef.h>
 #include <libvex.h>
 
 // Some info required for translation
