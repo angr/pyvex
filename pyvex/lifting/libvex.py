@@ -4,7 +4,7 @@ from typing import TYPE_CHECKING
 
 from pyvex.errors import LiftingException
 from pyvex.native import ffi, pvc
-from pyvex.types import CLiftSource, LibvexArch
+from pyvex.types import LibvexArch
 
 from .lift_function import Lifter
 
@@ -54,7 +54,6 @@ class LibVEXLifter(Lifter):
     def _lift(self):
         if TYPE_CHECKING:
             assert isinstance(self.irsb.arch, LibvexArch)
-            assert isinstance(self.data, CLiftSource)
         arch_vex_archinfo = self.vex_archinfo if self.vex_archinfo is not None else self.irsb.arch.vex_archinfo
         # Do not mutate the (possibly shared) arch object: libvex needs an explicit NULL for the cache pointer, so hand
         # it a copy with that field filled in instead.
@@ -89,10 +88,11 @@ class LibVEXLifter(Lifter):
             else:
                 px_control = VexRegisterUpdates.VexRegUpdLdAllregsAtEachInsn
 
+            c_data = ffi.from_buffer("unsigned char[]", self.data)
             lift_r = pvc.vex_lift(
                 vex_arch,
                 vex_archinfo,
-                self.data + self.bytes_offset,
+                c_data + self.bytes_offset,
                 self.irsb.addr,
                 max_inst,
                 max_bytes,

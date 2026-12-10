@@ -1,5 +1,7 @@
+from collections.abc import Buffer
+
 from pyvex.block import IRSB
-from pyvex.types import Arch, LiftSource
+from pyvex.types import Arch
 
 # pylint:disable=attribute-defined-outside-init
 
@@ -30,7 +32,7 @@ class Lifter:
     """
     A lifter is a class of methods for processing a block.
 
-    :ivar data:             The bytes to lift as either a python string of bytes or a cffi buffer object.
+    :ivar data:             The bytes to lift.
     :ivar bytes_offset:     The offset into `data` to start lifting at.
     :ivar max_bytes:        The maximum number of bytes to lift. If set to None, no byte limit is used.
     :ivar max_inst:         The maximum number of instructions to lift. If set to None, no instruction limit is used.
@@ -53,7 +55,7 @@ class Lifter:
 
     def lift(
         self,
-        data: LiftSource,
+        data: Buffer,
         bytes_offset: int | None = None,
         max_bytes: int | None = None,
         max_inst: int | None = None,
@@ -73,7 +75,7 @@ class Lifter:
         """
         Wrapper around the `_lift` method on Lifters. Should not be overridden in child classes.
 
-        :param data:                The bytes to lift as either a python string of bytes or a cffi buffer object.
+        :param data:                The bytes to lift.
         :param bytes_offset:        The offset into `data` to start lifting at.
         :param max_bytes:           The maximum number of bytes to lift. If set to None, no byte limit is used.
         :param max_inst:            The maximum number of instructions to lift. If set to None, no instruction limit is

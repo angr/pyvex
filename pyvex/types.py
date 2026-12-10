@@ -1,6 +1,4 @@
-from typing import TYPE_CHECKING, Any, Protocol, Union, runtime_checkable
-
-from cffi.api import FFI
+from typing import Any, Protocol, runtime_checkable
 
 
 class Register(Protocol):
@@ -38,11 +36,3 @@ class LibvexArch(Protocol):
 
     vex_arch: str
     vex_archinfo: dict[str, Any]
-
-
-PyLiftSource = Union[bytes, bytearray, memoryview]
-if TYPE_CHECKING:
-    CLiftSource = FFI.CData
-else:
-    CLiftSource = None
-LiftSource = Union[PyLiftSource, CLiftSource]

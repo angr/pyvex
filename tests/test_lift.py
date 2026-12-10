@@ -1,7 +1,9 @@
+import array
+import ctypes
 import unittest
 
 import pyvex
-from pyvex import IRSB, ffi, lift
+from pyvex import IRSB, lift
 from pyvex.errors import PyVEXError
 from pyvex.lifting.util import GymratLifter, Instruction, JumpKind
 
@@ -73,10 +75,11 @@ class TestLift(unittest.TestCase):
         assert lift(data, 0x1000, arch, max_bytes=len(data) - 1).size == len(data) - 1
         assert lift(data, 0x1000, arch, max_bytes=len(data) + 1).size == len(data)
 
-        data2 = ffi.from_buffer(data)
-        self.assertRaises(PyVEXError, lift, data2, 0x1000, arch)
-        assert lift(data2, 0x1000, arch, max_bytes=len(data)).size == len(data)
-        assert lift(data2, 0x1000, arch, max_bytes=len(data) - 1).size == len(data) - 1
+        for data2 in (bytearray(data), memoryview(data), array.array("B", data), (ctypes.c_char * len(data))(*data)):
+            assert lift(data2, 0x1000, arch).size == len(data)
+            assert lift(data2, 0x1000, arch, max_bytes=len(data)).size == len(data)
+            assert lift(data2, 0x1000, arch, max_bytes=len(data) - 1).size == len(data) - 1
+        self.assertRaises(TypeError, lift, object(), 0x1000, arch)
 
     def test_max_bytes_with_bytes_offset(self):
         # https://github.com/angr/pyvex/issues/482

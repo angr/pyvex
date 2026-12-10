@@ -91,9 +91,8 @@ class IRSB(VEXObject):
         cross_insn_opt=True,
     ):
         """
-        :param data:                The bytes to lift. Can be either a string of bytes or a cffi buffer object.
+        :param data:                The bytes to lift.
                                     You may also pass None to initialize an empty IRSB.
-        :type data:                 str or bytes or cffi.FFI.CData or None
         :param int mem_addr:        The address to lift the data at.
         :param arch:                The architecture to lift the data as.
         :param max_inst:            The maximum number of instructions to lift. (See note below)

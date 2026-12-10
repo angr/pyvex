@@ -1,5 +1,6 @@
 import logging
 from collections import defaultdict
+from collections.abc import Buffer
 from typing import DefaultDict
 
 from pyvex import const
@@ -7,8 +8,6 @@ from pyvex.block import IRSB
 from pyvex.const import vex_int_class
 from pyvex.errors import LiftingException, NeedStatementsNotification, PyVEXError, SkipStatementsError
 from pyvex.expr import Const
-from pyvex.native import ffi
-from pyvex.types import LiftSource, PyLiftSource
 
 from .lifter import Lifter
 from .post_processor import Postprocessor
@@ -20,7 +19,7 @@ postprocessors: DefaultDict[str, list[type[Postprocessor]]] = defaultdict(list)
 
 
 def lift(
-    data: LiftSource,
+    data: Buffer,
     addr,
     arch,
     max_bytes=None,
@@ -47,7 +46,7 @@ def lift(
 
     :param arch:            The arch to lift the data as.
     :param addr:            The starting address of the block. Effects the IMarks.
-    :param data:            The bytes to lift as either a python string of bytes or a cffi buffer object.
+    :param data:            The bytes to lift.
     :param max_bytes:       The maximum number of bytes to lift. If set to None, no byte limit is used.
     :param max_inst:        The maximum number of instructions to lift. If set to None, no instruction limit is used.
     :param bytes_offset:    The offset into `data` to start lifting at.
@@ -78,15 +77,9 @@ def lift(
     if isinstance(data, str):
         raise TypeError("Cannot pass unicode string as data to lifter")
 
-    py_data: PyLiftSource | None
-    if isinstance(data, (bytes, bytearray, memoryview)):
-        py_data = data
-        c_data = None
-    else:
-        if max_bytes is None:
-            raise PyVEXError("Cannot lift block with ffi pointer and no size (max_bytes is None)")
-        c_data = data
-        py_data = None
+    py_data = memoryview(data)
+    if py_data.ndim != 1 or py_data.itemsize != 1:
+        py_data = py_data.cast("B")
 
     # The block starts at bytes_offset. For ARM THUMB code, both addr and bytes_offset carry the THUMB bit, so the block
     # starts one byte earlier.
@@ -95,12 +88,11 @@ def lift(
     else:
         block_offset = bytes_offset
 
-    if py_data is not None:
-        available_bytes = len(py_data) - block_offset
-        if available_bytes <= 0:
-            raise PyVEXError("Cannot lift block with no data (bytes_offset is past the end of data)")
-        # Never lift past the end of data
-        max_bytes = available_bytes if max_bytes is None else min(max_bytes, available_bytes)
+    available_bytes = len(py_data) - block_offset
+    if available_bytes <= 0:
+        raise PyVEXError("Cannot lift block with no data (bytes_offset is past the end of data)")
+    # Never lift past the end of data
+    max_bytes = available_bytes if max_bytes is None else min(max_bytes, available_bytes)
 
     allow_arch_optimizations = True
     # In order to attempt to preserve the property that
@@ -114,35 +106,23 @@ def lift(
 
     for lifter in lifters[arch.name]:
         try:
-            u_data: LiftSource = data
+            u_data: Buffer
             if lifter.REQUIRE_DATA_C:
-                if c_data is None:
-                    assert py_data is not None and max_bytes is not None
-                    # libVEX decoders may read the full length of an instruction
-                    # that *starts* inside the [bytes_offset, bytes_offset +
-                    # max_bytes) window, i.e. a few bytes past max_bytes -- and
-                    # past the end of the buffer when the window ends at (or
-                    # near) it. Lift from a copy padded with 8 NUL bytes so
-                    # such reads are deterministic instead of heap garbage;
-                    # keep the zero-copy path when there is enough slack.
-                    if isinstance(py_data, (bytearray, memoryview)) and bytes_offset + max_bytes + 8 <= len(py_data):
-                        u_data = ffi.from_buffer(ffi.BVoidP, py_data)
-                    else:
-                        u_data = ffi.from_buffer(ffi.BVoidP, bytes(py_data) + b"\0" * 8)
+                # libVEX decoders may read the full length of an instruction
+                # that *starts* inside the [bytes_offset, bytes_offset +
+                # max_bytes) window, i.e. a few bytes past max_bytes -- and
+                # past the end of the buffer when the window ends at (or
+                # near) it. Lift from a copy padded with 8 NUL bytes so
+                # such reads are deterministic instead of heap garbage;
+                # keep the zero-copy path when there is enough slack.
+                if bytes_offset + max_bytes + 8 <= len(py_data):
+                    u_data = py_data
                 else:
-                    u_data = c_data
+                    u_data = bytes(py_data) + b"\0" * 8
                 skip = 0
             elif lifter.REQUIRE_DATA_PY:
                 skip = block_offset
-                if py_data is None:
-                    assert c_data is not None
-                    if max_bytes is None:
-                        log.debug("Cannot create py_data from c_data when no max length is given")
-                        continue
-                    u_data = ffi.buffer(c_data + skip, max_bytes)[:]
-                else:
-                    assert max_bytes is not None
-                    u_data = py_data[skip : skip + max_bytes]
+                u_data = bytes(py_data[skip : skip + max_bytes])
             else:
                 raise RuntimeError(
                     "Incorrect lifter configuration. What type of data does %s expect?" % lifter.__class__
