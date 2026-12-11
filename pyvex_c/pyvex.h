@@ -13,6 +13,9 @@ extern VexTranslateArgs    vta;
 extern char *msg_buffer;
 extern size_t msg_current_size;
 void clear_log(void);
+// Accessors for the above. get_log returns NULL when the log is empty.
+const char *get_log(size_t *size);
+void set_log_level(int level);
 
 //
 // Initializes VEX. This function must be called before vex_lift

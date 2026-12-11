@@ -1,8 +1,6 @@
 from typing import Any
 
-import cffi
-
-from .native import ffi, pvc
+from .native import pvc
 from .utils import stable_hash
 
 
@@ -30,12 +28,6 @@ class VEXObject:
         return stable_hash(tuple([type(self)] + values))
 
 
-def _cstr(c_char_p) -> str:
-    """Decode a C string; ffi.string() is typed as returning bytes or str."""
-    value = ffi.string(c_char_p)
-    return value.decode() if isinstance(value, bytes) else value
-
-
 class IRCallee(VEXObject):
     """
     Describes a helper function to call.
@@ -56,8 +48,7 @@ class IRCallee(VEXObject):
     def _from_c(c_callee):
         return IRCallee(
             c_callee.regparms,
-            _cstr(c_callee.name),
-            # NO. #int(ffi.cast("unsigned long long", c_callee.addr)),
+            c_callee.name,
             c_callee.mcx_mask,
         )
 
@@ -93,7 +84,7 @@ enums_to_ints: dict[str, int] = {}
 irop_enums_to_ints: dict[str, int] = {}
 will_be_overwritten = ["Ircr_GT", "Ircr_LT", "IRICB_vbit", "IRICB_iropt", "Iop_FIRST_EVEX"]
 
-# Per-enum-type int -> name tables, built from cffi's own view of each C enum.
+# Per-enum-type int -> name tables, built from the C enums themselves.
 # Unlike the flat ints_to_enums map, these cannot suffer cross-enum integer
 # collisions (e.g. Ircr_GT vs Irrm_NEAREST, both 0), so lookups made at a site
 # that knows which C enum a value belongs to should use these.  The "IROp"
@@ -107,18 +98,11 @@ _SENTINEL_NAMES = frozenset(["Iop_FIRST_EVEX", "Iop_LAST_NOT_EVEX", "Iop_LAST"])
 
 
 def _build_type_tables():
-    typedef_names, _, _ = ffi.list_types()
-    enum_types = []
-    for name in typedef_names:
-        try:
-            t = ffi.typeof(name)
-        except (cffi.CDefError, cffi.FFIError):
-            continue
-        if t.kind == "enum":
-            enum_types.append((name, t))
-    for name, t in enum_types:
+    for name, members in pvc.enums.items():
+        if not name:
+            continue  # enums without a type name
         table = type_ints_to_enums.setdefault(name, {})
-        for member, value in sorted(t.relements.items()):
+        for member, value in sorted(members.items()):
             if value in table and member in _SENTINEL_NAMES:
                 continue
             if value in table and table[value] not in _SENTINEL_NAMES:
@@ -191,9 +175,8 @@ def _add_enum(s, i=None):  # TODO get rid of this
         irop_enums_to_ints[s] = i
 
 
-for attr in dir(pvc):
-    if attr[0] in "ABCDEFGHIJKLMNOPQRSTUVWXYZ" and hasattr(pvc, attr) and isinstance(getattr(pvc, attr), int):
-        _add_enum(attr, getattr(pvc, attr))
+for _name, _value in sorted(item for members in pvc.enums.values() for item in members.items()):
+    _add_enum(_name, _value)
 
 _build_type_tables()
 

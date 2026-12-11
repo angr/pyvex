@@ -41,7 +41,7 @@ from .enums import (
 from .errors import PyVEXError
 from .expr import get_op_retty
 from .lifting import lift, lifters
-from .native import ffi, pvc
+from .native import pvc
 
 # aliases....
 IRStmt = stmt
@@ -70,7 +70,6 @@ __all__ = [
     "get_op_retty",
     "lift",
     "lifters",
-    "ffi",
     "pvc",
     "IRStmt",
     "IRExpr",

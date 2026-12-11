@@ -1,13 +1,26 @@
 cmake_minimum_required(VERSION 3.15)
 set(CMAKE_POSITION_INDEPENDENT_CODE ON)
 
-project(pyvex LANGUAGES C)
+project(pyvex LANGUAGES C CXX)
+
+# For the extension module. SKBUILD_SABI_COMPONENT is set for abi3 wheels.
+find_package(Python 3.12
+    REQUIRED COMPONENTS Interpreter Development.Module
+    OPTIONAL_COMPONENTS ${SKBUILD_SABI_COMPONENT})
+find_package(nanobind CONFIG REQUIRED)
+
+# nanobind uses stdio without including it, which Emscripten's libc++ exposes
+if (EMSCRIPTEN)
+    set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -include cstdio")
+endif()
 
 # Set the output directory for built libraries
 set(CMAKE_LIBRARY_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/pyvex/lib)
 
 # Set the C standard to C99
 set(CMAKE_C_STANDARD 99)
+set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
 # Include directories
 include_directories(
@@ -26,8 +39,8 @@ set(PYVEX_SRC
 
 # Source files for the VEX C library
 # AVX-512 lifting support is always enabled.  This define must be seen
-# consistently by libvex, pyvex_c, genoffsets, and make_ffi.py (cffi cdef),
-# or the C library and the Python layer disagree on the guest state layout.
+# consistently by libvex, pyvex_c, genoffsets, and the extension module, or
+# the C library and the Python layer disagree on the guest state layout.
 add_compile_definitions(AVX_512)
 
 set(VEX_SRC
@@ -100,8 +113,14 @@ target_compile_definitions(vex PRIVATE PYVEX)
 target_include_directories(vex PUBLIC ${CMAKE_SOURCE_DIR}/vex/pub)
 target_include_directories(vex PRIVATE ${CMAKE_SOURCE_DIR}/vex/priv)
 
-# Build the shared library
-add_library(pyvex SHARED ${PYVEX_SRC})
+# Build the pyvex C library. It is shared because downstream native code
+# (angr's unicornlib) links against it. On Emscripten the extension module
+# fails to import when it depends on a shared library, so it is static there.
+if (EMSCRIPTEN)
+    add_library(pyvex STATIC ${PYVEX_SRC})
+else()
+    add_library(pyvex SHARED ${PYVEX_SRC})
+endif()
 set_target_properties(pyvex PROPERTIES OUTPUT_NAME "pyvex")
 
 # Handle .def file for Windows builds
@@ -115,8 +134,10 @@ target_link_libraries(pyvex PRIVATE vex)
 
 # Install the built library to the Python package
 # It is installed twice to handle both editable and non-editable installs
-install(TARGETS pyvex DESTINATION ${CMAKE_SOURCE_DIR}/pyvex/lib)
-install(TARGETS pyvex DESTINATION pyvex/lib)
+if (NOT EMSCRIPTEN)
+    install(TARGETS pyvex DESTINATION ${CMAKE_SOURCE_DIR}/pyvex/lib)
+    install(TARGETS pyvex DESTINATION pyvex/lib)
+endif()
 
 # --- BEGIN: Generate pub/libvex_guest_offsets.h ---
 add_executable(genoffsets vex/auxprogs/genoffsets.c)
@@ -153,32 +174,60 @@ install(
 add_dependencies(vex generate_offsets_header)
 # --- END: Generate pub/libvex_guest_offsets.h ---
 
-# --- BEGIN: Generate pyvex/vex_ffi.py ---
+# --- BEGIN: Build the Python extension module pyvex._pyvex ---
+set(PYVEX_TABLE_HEADERS
+    ${CMAKE_SOURCE_DIR}/vex/pub/libvex_basictypes.h
+    ${CMAKE_SOURCE_DIR}/vex/pub/libvex_basictypes_AVX512.h
+    ${CMAKE_SOURCE_DIR}/vex/pub/libvex.h
+    ${CMAKE_SOURCE_DIR}/vex/pub/libvex_ir.h
+    ${CMAKE_SOURCE_DIR}/vex/pub/libvex_ir_AVX512.h
+    ${CMAKE_SOURCE_DIR}/pyvex_c/pyvex.h
+)
 add_custom_command(
-    OUTPUT ${CMAKE_SOURCE_DIR}/pyvex/vex_ffi.py
-    COMMAND ${CMAKE_COMMAND} -E env PYVEX_FFI_DEFINES=AVX_512
-        ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/make_ffi.py ${CMAKE_SOURCE_DIR}/vex/pub
+    OUTPUT ${CMAKE_BINARY_DIR}/pyvex_tables.c
+    COMMAND ${Python_EXECUTABLE} ${CMAKE_SOURCE_DIR}/gen_native_tables.py
+        ${CMAKE_BINARY_DIR}/pyvex_tables.c
+        ${CMAKE_SOURCE_DIR}/vex/pub/libvex_guest_offsets.h
+        ${PYVEX_TABLE_HEADERS}
     DEPENDS ${CMAKE_SOURCE_DIR}/vex/pub/libvex_guest_offsets.h
-        ${CMAKE_SOURCE_DIR}/vex/pub/libvex.h
-        ${CMAKE_SOURCE_DIR}/vex/pub/libvex_ir.h
-        ${CMAKE_SOURCE_DIR}/vex/pub/libvex_ir_AVX512.h
-        ${CMAKE_SOURCE_DIR}/vex/pub/libvex_basictypes.h
-        ${CMAKE_SOURCE_DIR}/vex/pub/libvex_basictypes_AVX512.h
-        ${CMAKE_SOURCE_DIR}/pyvex_c/pyvex.h
-        ${CMAKE_SOURCE_DIR}/make_ffi.py
-    WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
-    COMMENT "Generating pyvex/vex_ffi.py using make_ffi.py"
+        ${PYVEX_TABLE_HEADERS}
+        ${CMAKE_SOURCE_DIR}/gen_native_tables.py
+    COMMENT "Generating pyvex_tables.c using gen_native_tables.py"
 )
 
-add_custom_target(generate_vex_ffi_py
-    DEPENDS ${CMAKE_SOURCE_DIR}/pyvex/vex_ffi.py
+nanobind_add_module(_pyvex STABLE_ABI NB_STATIC
+    pyvex_c/pyvex_python.cpp
+    ${CMAKE_BINARY_DIR}/pyvex_tables.c
 )
-install(
-    FILES ${CMAKE_SOURCE_DIR}/pyvex/vex_ffi.py
-    DESTINATION pyvex
-)
-add_dependencies(pyvex generate_vex_ffi_py)
-# --- END: Generate pyvex/vex_ffi.py ---
+target_link_libraries(_pyvex PRIVATE pyvex)
+add_dependencies(_pyvex generate_offsets_header)
+
+# Find the C library in pyvex/lib. On Windows, pyvex/native.py does this.
+if (APPLE)
+    set_target_properties(_pyvex PROPERTIES INSTALL_RPATH "@loader_path/lib")
+elseif (UNIX AND NOT EMSCRIPTEN)
+    set_target_properties(_pyvex PROPERTIES INSTALL_RPATH "$ORIGIN/lib")
+endif()
+
+install(TARGETS _pyvex LIBRARY DESTINATION pyvex)
+
+# Type stub. Generating it imports the module, so the host must be able to
+# run it; on Windows the DLL has to be next to it for that.
+if (WIN32)
+    set_target_properties(pyvex PROPERTIES RUNTIME_OUTPUT_DIRECTORY $<TARGET_FILE_DIR:_pyvex>)
+endif()
+if (NOT CMAKE_CROSSCOMPILING)
+    nanobind_add_stub(_pyvex_stub
+        MODULE _pyvex
+        OUTPUT ${CMAKE_BINARY_DIR}/_pyvex.pyi
+        PYTHON_PATH $<TARGET_FILE_DIR:_pyvex>
+        DEPENDS _pyvex
+    )
+    # Installed twice, like the C library
+    install(FILES ${CMAKE_BINARY_DIR}/_pyvex.pyi DESTINATION ${CMAKE_SOURCE_DIR}/pyvex)
+    install(FILES ${CMAKE_BINARY_DIR}/_pyvex.pyi DESTINATION pyvex)
+endif()
+# --- END: Build the Python extension module pyvex._pyvex ---
 
 # --- BEGIN: Copy headers to pyvex/include ---
 add_custom_command(

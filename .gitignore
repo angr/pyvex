@@ -2,7 +2,6 @@ build
 dist
 MANIFEST
 pyvex_python
-vex_ffi.py
 libpyvex.so
 *.egg-info
 *.eggs
@@ -17,6 +16,7 @@ libpyvex.so
 *.dylib
 pyvex/lib
 pyvex/include
+pyvex/_pyvex.pyi
 vex-master
 vex-master.tar.gz
 docs/_build

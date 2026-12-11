@@ -4,7 +4,6 @@ from abc import ABC
 
 from .enums import VEXObject, get_enum_from_int
 from .errors import PyVEXError
-from .native import ffi
 
 
 # IRConst hierarchy
@@ -25,7 +24,7 @@ class IRConst(VEXObject, ABC):
 
     @staticmethod
     def _from_c(c_const):
-        if c_const[0] == ffi.NULL:
+        if c_const is None:
             return None
 
         tag = get_enum_from_int(c_const.tag, "IRConstTag")

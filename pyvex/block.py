@@ -1,5 +1,4 @@
 import copy
-import itertools
 import logging
 from typing import Optional
 
@@ -549,7 +548,7 @@ class IRSB(VEXObject):
     def _from_c(self, lift_r, skip_stmts=False):
         c_irsb = lift_r.irsb
         if not skip_stmts:
-            self.statements = [stmt.IRStmt._from_c(c_irsb.stmts[i]) for i in range(c_irsb.stmts_used)]
+            self.statements = [stmt.IRStmt._from_c(c_stmt) for c_stmt in c_irsb.stmts]
             self.tyenv = IRTypeEnv._from_c(self.arch, c_irsb.tyenv)
         else:
             self.statements = None
@@ -561,7 +560,7 @@ class IRSB(VEXObject):
         self.is_noop_block = lift_r.is_noop_block == 1
         self.uses_x87_stack = lift_r.uses_x87_stack == 1
         self._instructions = lift_r.insts
-        self._instruction_addresses = tuple(itertools.islice(lift_r.inst_addrs, lift_r.insts))
+        self._instruction_addresses = tuple(lift_r.inst_addrs)
 
         # Conditional exits
         exit_statements = []
@@ -569,8 +568,7 @@ class IRSB(VEXObject):
             if lift_r.exit_count > self.MAX_EXITS:
                 # There are more exits than the default size of the exits array. We will need all statements
                 raise SkipStatementsError("exit_count exceeded MAX_EXITS (%d)" % self.MAX_EXITS)
-            for i in range(lift_r.exit_count):
-                ex = lift_r.exits[i]
+            for ex in lift_r.exits:
                 exit_stmt = stmt.IRStmt._from_c(ex.stmt)
                 exit_statements.append((ex.ins_addr, ex.stmt_idx, exit_stmt))
 
@@ -588,14 +586,14 @@ class IRSB(VEXObject):
         if lift_r.data_ref_count > 0:
             if lift_r.data_ref_count > self.MAX_DATA_REFS:
                 raise SkipStatementsError(f"data_ref_count exceeded MAX_DATA_REFS ({self.MAX_DATA_REFS})")
-            self.data_refs = [DataRef.from_c(lift_r.data_refs[i]) for i in range(lift_r.data_ref_count)]
+            self.data_refs = [DataRef.from_c(r) for r in lift_r.data_refs]
 
         # Const values
         self.const_vals = None
         if lift_r.const_val_count > 0:
             if lift_r.const_val_count > self.MAX_CONST_VALS:
                 raise SkipStatementsError(f"const_val_count exceeded MAX_CONST_VALS ({self.MAX_CONST_VALS})")
-            self.const_vals = [ConstVal.from_c(lift_r.const_vals[i]) for i in range(lift_r.const_val_count)]
+            self.const_vals = [ConstVal.from_c(r) for r in lift_r.const_vals]
 
     def _set_attributes(
         self,
@@ -682,7 +680,7 @@ class IRTypeEnv(VEXObject):
 
     @staticmethod
     def _from_c(arch, c_tyenv):
-        return IRTypeEnv(arch, [get_enum_from_int(c_tyenv.types[t], "IRType") for t in range(c_tyenv.types_used)])
+        return IRTypeEnv(arch, [get_enum_from_int(ty, "IRType") for ty in c_tyenv.types])
 
     def typecheck(self):
         for ty in self.types:

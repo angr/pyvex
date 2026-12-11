@@ -1,5 +1,5 @@
 [build-system]
-requires = ["scikit-build-core ~= 1.0.2", "cffi >= 1.0.3;implementation_name == 'cpython'"]
+requires = ["scikit-build-core ~= 1.0.2", "nanobind >= 3.0"]
 build-backend = "scikit_build_core.build"
 
 [project]
@@ -22,7 +22,6 @@ classifiers = [
 requires-python = ">=3.12"
 dependencies = [
     "bitstring<5",
-    "cffi>=1.0.3;implementation_name == 'cpython'",
 ]
 dynamic = ["version"]
 

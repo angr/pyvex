@@ -9,7 +9,7 @@ from .const import IRConst
 from .enums import IRCallee, IRRegArray, VEXObject, get_enum_from_int, get_int_from_enum
 from .errors import PyVEXError
 from .expr import Const, Get, IRExpr
-from .native import ffi, pvc
+from .native import pvc
 
 if TYPE_CHECKING:
     from .block import IRTypeEnv
@@ -51,7 +51,7 @@ class IRStmt(VEXObject):
 
     @staticmethod
     def _from_c(c_stmt):
-        if c_stmt[0] == ffi.NULL:
+        if c_stmt is None:
             return None
 
         try:
@@ -504,13 +504,7 @@ class Dirty(IRStmt):
 
     @staticmethod
     def _from_c(c_stmt):
-        args = []
-        for i in range(20):
-            a = c_stmt.Ist.Dirty.details.args[i]
-            if a == ffi.NULL:
-                break
-
-            args.append(IRExpr._from_c(a))
+        args = [IRExpr._from_c(a) for a in c_stmt.Ist.Dirty.details.args]
 
         return Dirty(
             IRCallee._from_c(c_stmt.Ist.Dirty.details.cee),
@@ -595,11 +589,8 @@ class LoadG(IRStmt):
         self.cvt = cvt
         self.end = end
 
-        type_in = ffi.new("IRType *")  # TODO separate this from the pyvex C implementation
-        type_out = ffi.new("IRType *")
-        pvc.typeOfIRLoadGOp(get_int_from_enum(self.cvt), type_out, type_in)
-        type_in = ffi.cast("int *", type_in)[0]
-        type_out = ffi.cast("int *", type_out)[0]
+        # TODO separate this from the pyvex C implementation
+        type_out, type_in = pvc.typeOfIRLoadGOp(get_int_from_enum(self.cvt))
         self.cvt_types = (get_enum_from_int(type_in, "IRType"), get_enum_from_int(type_out, "IRType"))
 
     @property
