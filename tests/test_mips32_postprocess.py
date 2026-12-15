@@ -7,7 +7,7 @@ def test_mips32_unconditional_jumps():
     # 00400014: 08100012 ; <input:34> j LABEL_DONE
     # 00400018: <LABEL_ELSE_IF> ; <input:37> LABEL_ELSE_IF:
     irsb = pyvex.IRSB(
-        data=(b"\x10\x00\x00\x02" b"\x00\x00\x00\x00"),
+        data=(b"\x10\x00\x00\x02\x00\x00\x00\x00"),
         mem_addr=0x40000C,
         arch=pyvex.ARCH_MIPS32_BE,
         num_inst=2,

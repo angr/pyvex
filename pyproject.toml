@@ -74,16 +74,11 @@ build = "cp314-*"
 test-groups = ["dev"]
 test-command = "pytest {project}/tests"
 
-[tool.black]
-line-length = 120
-force-exclude = '''
-/(
-  vex
-)/
-'''
-
 [tool.ruff]
 line-length = 120
+
+[tool.ruff.format]
+exclude = ["vex"]
 
 [tool.ruff.lint]
 select = [

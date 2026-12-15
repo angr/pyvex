@@ -12,7 +12,7 @@ def test_mipsn32_uses_the_64_bit_guest():
       10000114: ffbc0008 ; sd    $gp, 8($sp)
       10000118: 3c1c0002 ; lui   $gp, 2
     """
-    data = b"\x27\xbd\xff\xe0" b"\xff\xbc\x00\x08" b"\x3c\x1c\x00\x02"
+    data = b"\x27\xbd\xff\xe0\xff\xbc\x00\x08\x3c\x1c\x00\x02"
     kwargs = {"data": data, "mem_addr": 0x10000110, "num_inst": 3, "opt_level": 0}
 
     n32 = pyvex.IRSB(arch=pyvex.ARCH_MIPSN32_BE, **kwargs)
