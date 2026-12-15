@@ -64,12 +64,8 @@ repos:
     hooks:
     - id: ruff
       args: [--fix, --exit-non-zero-on-fix]
-
-# Last modifier: Coding Standard
--   repo: https://github.com/psf/black-pre-commit-mirror
-    rev: 26.12.0
-    hooks:
-    -   id: black
+    # Last modifier: Coding Standard
+    - id: ruff-format
 
 #
 # Static Checks

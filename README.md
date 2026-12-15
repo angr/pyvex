@@ -46,6 +46,7 @@ for stmt in irsb.statements:
 
 # pretty-print the IR expression representing the data, and the *type* of that IR expression written by every store statement
 import pyvex
+
 for stmt in irsb.statements:
     if isinstance(stmt, pyvex.IRStmt.Store):
         print("Data:", end="")
