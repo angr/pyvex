@@ -162,11 +162,11 @@ class VexValue:
 
     @checkparams()
     def __truediv__(self, right):  # Note: nonprimitive
-        return self / right
+        return self // right
 
     @checkparams()
     def __rtruediv__(self, left):
-        return left.__truediv__(self)
+        return left // self
 
     @checkparams()
     @vvifyresults

@@ -118,6 +118,17 @@ def test_tmsr():
     assert isinstance(b.statements[2], pyvex.stmt.Put)
 
 
+def test_vexvalue_truediv():
+    irsb_c = pyvex.lifting.util.vex_helper.IRSBCustomizer(pyvex.IRSB.empty_block(pyvex.ARCH_X86, 0))
+    value = pyvex.lifting.util.VexValue.Constant(irsb_c, 10, Type.int_32)
+    assert (value / 2).ty == Type.int_32
+    assert (20 / value).ty == Type.int_32
+    assert [str(stmt) for stmt in irsb_c.irsb.statements] == [
+        "t0 = DivU32(0x0000000a,0x00000002)",
+        "t1 = DivU32(0x00000014,0x0000000a)",
+    ]
+
+
 if __name__ == "__main__":
     test_basic()
     test_embedded()
