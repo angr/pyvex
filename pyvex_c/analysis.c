@@ -183,6 +183,20 @@ void get_default_exit_target(
 }
 
 
+static Bool is_int_const(
+	IRConst* con) {
+
+	switch (con->tag) {
+	case Ico_U8:
+	case Ico_U16:
+	case Ico_U32:
+	case Ico_U64:
+		return True;
+	default:
+		return False;
+	}
+}
+
 Addr get_value_from_const_expr(
 	IRConst* con) {
 
@@ -357,6 +371,11 @@ Addr get_const_and_record(
 	if (const_expr->tag != Iex_Const) {
 		// Why are you calling me?
 		assert (const_expr->tag == Iex_Const);
+		return -1;
+	}
+
+	if (!is_int_const(const_expr->Iex.Const.con)) {
+		// Floating-point and vector constants are not addresses
 		return -1;
 	}
 
@@ -799,7 +818,7 @@ void execute_irsb(
 					}
 					break;
 				case Iex_Const:
-					{
+					if (is_int_const(data->Iex.Const.con)) {
 						Addr v = get_const_and_record(lift_r, data, 0, Dt_Unknown, i, inst_addr, next_inst_addr, collect_data_refs);
 						if (v != -1 && v != next_inst_addr) {
 							last_const_value = v;
@@ -857,7 +876,11 @@ void execute_irsb(
 						last_const_value = v;
 					}
 					UInt key = mk_key_GetPut(stmt->Ist.Put.offset, typeOfIRExpr(irsb->tyenv, data));
-					addToHHW(env, key, get_value_from_const_expr(data->Iex.Const.con));
+					if (is_int_const(data->Iex.Const.con)) {
+						addToHHW(env, key, get_value_from_const_expr(data->Iex.Const.con));
+					} else {
+						removeFromHHW(env, key);
+					}
 				} else if (data->tag == Iex_RdTmp) {
 					if (tmps[data->Iex.RdTmp.tmp].used == 1) {
 						// tmp is available
