@@ -122,6 +122,30 @@ class TestRoRegionConstFoldAmd64(unittest.TestCase):
             finally:
                 pyvex.pvc.deregister_all_readonly_regions()
 
+    def test_vector_load_keeps_low_quadword(self):
+        # vmovdqu ymm0, ymmword ptr [rip + 0xf8]; ret
+        region = bytes(range(32))
+        assert pyvex.pvc.register_readonly_region(SLOT_ADDR, len(region), region)
+        try:
+            irsb = pyvex.lift(
+                b"\xc5\xfe\x6f\x05\xf8\x00\x00\x00\xc3",
+                0x1_4000_1000,
+                pyvex.ARCH_AMD64,
+                load_from_ro_regions=True,
+                const_prop=True,
+                collect_data_refs=True,
+            )
+        finally:
+            pyvex.pvc.deregister_all_readonly_regions()
+        assert irsb.jumpkind == "Ijk_Ret"
+        loads = [
+            stmt.tmp
+            for stmt in irsb.statements
+            if isinstance(stmt, pyvex.stmt.WrTmp) and isinstance(stmt.data, pyvex.expr.Load)
+        ]
+        folded = {cv.tmp: cv.value for cv in irsb.const_vals or []}
+        assert folded[loads[0]] == struct.unpack("<Q", region[:8])[0]
+
     def test_unregistered_region_does_not_fold(self):
         irsb = pyvex.lift(
             b"\xff\x15\xfa\x00\x00\x00",
