@@ -308,6 +308,83 @@ static UInt mk_key_GetPut ( Int offset, IRType ty )
 }
 
 
+//
+// Data reference windows
+//
+// A data reference with an unknown size is a constant that may or may not be an address. When data reference
+// windows are registered, we only record such a data reference if its address is inside a window. We always
+// record a data reference with a known size.
+//
+
+typedef struct {
+	ULong start;
+	ULong end;
+} Window;
+
+#define MAX_WINDOW_COUNT 1024
+// Sorted by address. No two windows overlap or touch.
+static Window windows[MAX_WINDOW_COUNT];
+static int window_count = 0;
+
+Bool register_data_ref_window(ULong start, ULong end)
+{
+	if (start >= end) {
+		return False;
+	}
+
+	// Merge the new window with windows[lo : hi], which are the windows that overlap or touch it
+	int lo = 0;
+	while (lo < window_count && windows[lo].end < start) {
+		lo++;
+	}
+	int hi = lo;
+	while (hi < window_count && windows[hi].start <= end) {
+		if (windows[hi].start < start) {
+			start = windows[hi].start;
+		}
+		if (windows[hi].end > end) {
+			end = windows[hi].end;
+		}
+		hi++;
+	}
+	if (lo == hi && window_count >= MAX_WINDOW_COUNT) {
+		// Windows are full
+		return False;
+	}
+
+	memmove(&windows[lo + 1], &windows[hi], sizeof(Window) * (window_count - hi));
+	windows[lo].start = start;
+	windows[lo].end = end;
+	window_count += lo + 1 - hi;
+	return True;
+}
+
+void deregister_all_data_ref_windows()
+{
+	window_count = 0;
+}
+
+static Bool in_data_ref_window(Addr addr)
+{
+	int lo = 0, hi = window_count, mid;
+	while (lo != hi) {
+		mid = (lo + hi) / 2;
+		if (windows[mid].end <= addr) {
+			lo = mid + 1;
+		} else {
+			hi = mid;
+		}
+	}
+	return lo < window_count && windows[lo].start <= addr;
+}
+
+#undef MAX_WINDOW_COUNT
+
+// The number of data references that execute_irsb found in the current block, which includes the data references
+// outside the data reference windows. MAX_DATA_REFS limits this number, so the windows do not change which data
+// references of a block are past the limit.
+static Int found_data_ref_count = 0;
+
 void record_data_reference(
 	VEXLiftResult *lift_r,
 	Addr data_addr,
@@ -316,7 +393,11 @@ void record_data_reference(
 	Int stmt_idx,
 	Addr inst_addr) {
 
-	if (lift_r->data_ref_count < MAX_DATA_REFS) {
+	if (found_data_ref_count < MAX_DATA_REFS) {
+		found_data_ref_count++;
+		if (size == 0 && window_count > 0 && !in_data_ref_window(data_addr)) {
+			return;
+		}
 		Int idx = lift_r->data_ref_count;
 		lift_r->data_refs[idx].size = size;
 		lift_r->data_refs[idx].data_addr = data_addr;
@@ -596,6 +677,7 @@ void execute_irsb(
 
 	memset(tmps, 0, irsb->tyenv->types_used * sizeof(TmpValue));
 	initHHW(env);
+	found_data_ref_count = 0;
 
 	// Set initial register values
 	for (i = 0; i < initial_reg_count; ++i) {

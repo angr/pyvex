@@ -96,6 +96,10 @@ VEXLiftResult *vex_lift(
 
 Bool register_readonly_region(ULong start, ULong size, unsigned char* content);
 void deregister_all_readonly_regions();
+// Register the data reference window [start, end). With windows registered, a lift only records a data reference
+// of an unknown size if its address is inside a window.
+Bool register_data_ref_window(ULong start, ULong end);
+void deregister_all_data_ref_windows();
 Bool register_initial_register_value(UInt offset, UInt size, ULong value);
 Bool reset_initial_register_values();
 
