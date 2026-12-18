@@ -222,6 +222,8 @@ Addr get_value_from_const_expr(
 
 /* General map. Shamelessly stolen from ir_opt.c in libVEX */
 
+#define HHW_INITIAL_SIZE 64
+
 typedef
    struct {
       Bool*  inuse;
@@ -229,26 +231,29 @@ typedef
       ULong* val;
       Int    size;
       Int    used;
+      /* The arrays of a map that has not grown yet */
+      Bool   initial_inuse[HHW_INITIAL_SIZE];
+      HWord  initial_key[HHW_INITIAL_SIZE];
+      ULong  initial_val[HHW_INITIAL_SIZE];
    }
    HashHW;
 
-static HashHW* newHHW()
+static void initHHW(HashHW* h)
 {
-   HashHW* h = malloc(sizeof(HashHW));
-   h->size   = 8;
+   h->size   = HHW_INITIAL_SIZE;
    h->used   = 0;
-   h->inuse  = (Bool*)malloc(h->size * sizeof(Bool));
-   h->key    = (HWord*)malloc(h->size * sizeof(HWord));
-   h->val    = (ULong*)malloc(h->size * sizeof(ULong));
-   return h;
+   h->inuse  = h->initial_inuse;
+   h->key    = h->initial_key;
+   h->val    = h->initial_val;
 }
 
 static void freeHHW(HashHW* h)
 {
-	free(h->inuse);
-	free(h->key);
-	free(h->val);
-	free(h);
+	if (h->inuse != h->initial_inuse) {
+		free(h->inuse);
+		free(h->key);
+		free(h->val);
+	}
 }
 
 
@@ -298,11 +303,9 @@ static void addToHHW(HashHW* h, HWord key, ULong val)
       }
       h->used = j;
       h->size *= 2;
-	  free(h->inuse);
+      freeHHW(h);
       h->inuse = inuse2;
-	  free(h->key);
       h->key = key2;
-	  free(h->val);
       h->val = val2;
    }
 
@@ -611,7 +614,8 @@ void execute_irsb(
 
 	Int i;
 	Addr inst_addr = -1, next_inst_addr = -1;
-	HashHW* env = newHHW();
+	HashHW env_storage;
+	HashHW* env = &env_storage;
 	TmpValue *tmps = NULL;
 	TmpValue tmp_backingstore[1024];
     // Record the last legitimate constant value. We do not record RdTmp or BinOp results
@@ -625,6 +629,7 @@ void execute_irsb(
 	}
 
 	memset(tmps, 0, irsb->tyenv->types_used * sizeof(TmpValue));
+	initHHW(env);
 
 	// Set initial register values
 	for (i = 0; i < initial_reg_count; ++i) {
