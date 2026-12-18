@@ -1056,6 +1056,9 @@ static Bool is_x87_state_helper(const HChar *name) {
 	return False;
 }
 
+// The size of Ity_V512, which is the widest IRType
+#define MAX_IRTYPE_SIZE 64
+
 /* Determine if the VEX block reads or updates the x87 register stack */
 void get_uses_x87_stack(
 	IRSB *irsb, VEXLiftResult *lift_r, VexArch guest
@@ -1081,10 +1084,12 @@ void get_uses_x87_stack(
 		IRStmt *stmt = irsb->stmts[i];
 		if (stmt->tag == Ist_Put) {
 			Int offset = stmt->Ist.Put.offset;
-			Int size = sizeofIRType(typeOfIRExpr(irsb->tyenv, stmt->Ist.Put.data));
-			if (offset < ftop_offset + 4 && ftop_offset < offset + size) {
-				lift_r->uses_x87_stack = True;
-				return;
+			if (offset < ftop_offset + 4 && ftop_offset < offset + MAX_IRTYPE_SIZE) {
+				Int size = sizeofIRType(typeOfIRExpr(irsb->tyenv, stmt->Ist.Put.data));
+				if (ftop_offset < offset + size) {
+					lift_r->uses_x87_stack = True;
+					return;
+				}
 			}
 		} else if (stmt->tag == Ist_WrTmp) {
 			IRExpr *data = stmt->Ist.WrTmp.data;
