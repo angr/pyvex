@@ -676,9 +676,11 @@ void execute_irsb(
 						}
 						// Load the value if it might be a constant pointer...
 						if (load_from_ro_regions) {
-							ULong value = 0;
+							// load_value writes `size` bytes, and the widest IRType is Ity_V512
+							ULong loaded[8] = {0};
 							Addr load_addr = get_value_from_const_expr(data->Iex.Load.addr->Iex.Const.con);
-							if (load_value(load_addr, size, data->Iex.Load.end, &value)) {
+							if (load_value(load_addr, size, data->Iex.Load.end, loaded)) {
+								ULong value = loaded[0];
 								tmps[stmt->Ist.WrTmp.tmp].used = 1;
 								tmps[stmt->Ist.WrTmp.tmp].value = value;
 								if (const_prop) {
