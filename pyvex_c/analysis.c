@@ -37,40 +37,6 @@ void remove_noops(
 }
 
 
-void get_exits_and_inst_addrs(
-		IRSB *irsb,
-		VEXLiftResult *lift_r) {
-	Int i, exit_ctr = 0, inst_count = 0;
-	Addr ins_addr = -1;
-	UInt size = 0;
-	for (i = 0; i < irsb->stmts_used; ++i) {
-		IRStmt* stmt = irsb->stmts[i];
-		if (stmt->tag == Ist_Exit) {
-			assert(ins_addr != -1);
-			if (exit_ctr < MAX_EXITS) {
-				lift_r->exits[exit_ctr].ins_addr = ins_addr;
-				lift_r->exits[exit_ctr].stmt_idx = i;
-				lift_r->exits[exit_ctr].stmt = stmt;
-			}
-			exit_ctr += 1;
-		}
-		else if (stmt->tag == Ist_IMark) {
-			ins_addr = stmt->Ist.IMark.addr + stmt->Ist.IMark.delta;
-			size += stmt->Ist.IMark.len;
-			if (inst_count < sizeof(lift_r->inst_addrs) / sizeof(Addr)) {
-				lift_r->inst_addrs[inst_count] = ins_addr;
-			}
-			// inst_count is incremented anyway. If lift_r->insts > 200, the overflowed
-			// instruction addresses will not be written into inst_addrs.
-			inst_count++;
-		}
-	}
-
-	lift_r->exit_count = exit_ctr;
-	lift_r->size = size;
-	lift_r->insts = inst_count;
-}
-
 void get_default_exit_target(
 		IRSB *irsb,
 		VEXLiftResult *lift_r ) {
@@ -970,64 +936,6 @@ void execute_irsb(
 	}
 }
 
-/* Determine if the VEX block is an no-op */
-void get_is_noop_block(
-	IRSB *irsb, VEXLiftResult *lift_r
-) {
-	// the block is a noop block if it only has IMark statements **and** it jumps to its immediate successor. VEX will
-	// generate such blocks when opt_level==1 and cross_insn_opt is True.
-
-	// the block is a noop block if it only has IMark statements and IP-setting statements that set the IP to the next
-	// location. VEX will generate such blocks when opt_level==1 and cross_insn_opt is False.
-	Addr fallthrough_addr = 0xffffffffffffffff;
-	Bool has_other_inst = False;
-
-	for (int i = 0; i < irsb->stmts_used; ++i) {
-		IRStmt *stmt = irsb->stmts[i];
-		if (stmt->tag == Ist_IMark) {
-			// update fallthrough_addr; it will be correct upon the last instruction
-			fallthrough_addr = stmt->Ist.IMark.addr + stmt->Ist.IMark.delta + stmt->Ist.IMark.len;
-		} else if (stmt->tag == Ist_NoOp) {
-			// NoOp is a no-op
-		} else if (stmt->tag == Ist_Put) {
-			if (stmt->Ist.Put.data->tag == Iex_Const) {
-				if (irsb->offsIP != stmt->Ist.Put.offset) {
-					// found a register write that is not the same as the pc offset; this is not a noop block
-					lift_r->is_noop_block = False;
-					return;
-				}
-			} else {
-				// found a non-constant register write; this is not a noop block
-				lift_r->is_noop_block = False;
-				return;
-			}
-		} else {
-			has_other_inst = True;
-			break;
-		}
-	}
-	if (has_other_inst) {
-		lift_r->is_noop_block = False;
-		return;
-	}
-
-	if (fallthrough_addr == 0xffffffffffffffff) {
-		// for some reason we cannot find the fallthrough addr; just give up
-		lift_r->is_noop_block = False;
-		return;
-	}
-
-	if (irsb->jumpkind == Ijk_Boring && irsb->next->tag == Iex_Const) {
-		if (irsb->next->Iex.Const.con->tag == Ico_U32 && fallthrough_addr < 0xffffffff && fallthrough_addr == irsb->next->Iex.Const.con->Ico.U32
-			|| irsb->next->Iex.Const.con->tag == Ico_U64 && fallthrough_addr == irsb->next->Iex.Const.con->Ico.U64) {
-			lift_r->is_noop_block = True;
-			return;
-		}
-	}
-
-	lift_r->is_noop_block = False;
-}
-
 // Dirty helpers that reload or reinitialize the x87 state. Each name follows "dirtyhelper_" in the name of the callee.
 static const char *x87_state_helpers[] = {
 	"FLDENV",
@@ -1059,15 +967,29 @@ static Bool is_x87_state_helper(const HChar *name) {
 // The size of Ity_V512, which is the widest IRType
 #define MAX_IRTYPE_SIZE 64
 
-/* Determine if the VEX block reads or updates the x87 register stack */
-void get_uses_x87_stack(
+/* Collect the exits and the instruction addresses of the VEX block, and determine if the block is a no-op and if
+   the block reads or updates the x87 register stack */
+void analyze_statements(
 	IRSB *irsb, VEXLiftResult *lift_r, VexArch guest
 ) {
+	Int i, exit_ctr = 0, inst_count = 0;
+	Addr ins_addr = -1;
+	UInt size = 0;
+
+	// the block is a noop block if it only has IMark statements **and** it jumps to its immediate successor. VEX will
+	// generate such blocks when opt_level==1 and cross_insn_opt is True.
+
+	// the block is a noop block if it only has IMark statements and IP-setting statements that set the IP to the next
+	// location. VEX will generate such blocks when opt_level==1 and cross_insn_opt is False.
+	Addr fallthrough_addr = 0xffffffffffffffff;
+	Bool has_other_inst = False;
+
 	// the block uses the x87 register stack if it writes to ftop, reads an x87 register or an x87 tag relative to
 	// ftop, or calls a dirty helper that reloads or reinitializes the x87 state.
-	Int ftop_offset, fpreg_offset, fptag_offset;
+	Int ftop_offset = 0, fpreg_offset = 0, fptag_offset = 0;
+	Bool has_x87 = True;
+	Bool uses_x87_stack = False;
 
-	lift_r->uses_x87_stack = False;
 	if (guest == VexArchX86) {
 		ftop_offset = offsetof(VexGuestX86State, guest_FTOP);
 		fpreg_offset = offsetof(VexGuestX86State, guest_FPREG);
@@ -1077,34 +999,93 @@ void get_uses_x87_stack(
 		fpreg_offset = offsetof(VexGuestAMD64State, guest_FPREG);
 		fptag_offset = offsetof(VexGuestAMD64State, guest_FPTAG);
 	} else {
+		has_x87 = False;
+	}
+
+	for (i = 0; i < irsb->stmts_used; ++i) {
+		IRStmt* stmt = irsb->stmts[i];
+		switch (stmt->tag) {
+		case Ist_IMark:
+			ins_addr = stmt->Ist.IMark.addr + stmt->Ist.IMark.delta;
+			size += stmt->Ist.IMark.len;
+			if (inst_count < sizeof(lift_r->inst_addrs) / sizeof(Addr)) {
+				lift_r->inst_addrs[inst_count] = ins_addr;
+			}
+			// inst_count is incremented anyway. If lift_r->insts > 200, the overflowed
+			// instruction addresses will not be written into inst_addrs.
+			inst_count++;
+			// update fallthrough_addr; it will be correct upon the last instruction
+			fallthrough_addr = ins_addr + stmt->Ist.IMark.len;
+			break;
+		case Ist_NoOp:
+			// NoOp is a no-op
+			break;
+		case Ist_Exit:
+			assert(ins_addr != -1);
+			if (exit_ctr < MAX_EXITS) {
+				lift_r->exits[exit_ctr].ins_addr = ins_addr;
+				lift_r->exits[exit_ctr].stmt_idx = i;
+				lift_r->exits[exit_ctr].stmt = stmt;
+			}
+			exit_ctr += 1;
+			has_other_inst = True;
+			break;
+		case Ist_Put:
+			{
+				Int offset = stmt->Ist.Put.offset;
+				if (stmt->Ist.Put.data->tag != Iex_Const || irsb->offsIP != offset) {
+					// found a non-constant register write or a register write that is not the same as the pc
+					// offset; this is not a noop block
+					has_other_inst = True;
+				}
+				if (has_x87 && offset < ftop_offset + 4 && ftop_offset < offset + MAX_IRTYPE_SIZE) {
+					Int put_size = sizeofIRType(typeOfIRExpr(irsb->tyenv, stmt->Ist.Put.data));
+					if (ftop_offset < offset + put_size) {
+						uses_x87_stack = True;
+					}
+				}
+			}
+			break;
+		case Ist_WrTmp:
+			has_other_inst = True;
+			if (has_x87 && stmt->Ist.WrTmp.data->tag == Iex_GetI) {
+				Int base = stmt->Ist.WrTmp.data->Iex.GetI.descr->base;
+				if (base == fpreg_offset || base == fptag_offset) {
+					uses_x87_stack = True;
+				}
+			}
+			break;
+		case Ist_Dirty:
+			has_other_inst = True;
+			if (has_x87 && !uses_x87_stack && is_x87_state_helper(stmt->Ist.Dirty.details->cee->name)) {
+				uses_x87_stack = True;
+			}
+			break;
+		default:
+			has_other_inst = True;
+			break;
+		}
+	}
+
+	lift_r->exit_count = exit_ctr;
+	lift_r->size = size;
+	lift_r->insts = inst_count;
+	lift_r->uses_x87_stack = uses_x87_stack;
+
+	lift_r->is_noop_block = False;
+	if (has_other_inst) {
 		return;
 	}
 
-	for (int i = 0; i < irsb->stmts_used; ++i) {
-		IRStmt *stmt = irsb->stmts[i];
-		if (stmt->tag == Ist_Put) {
-			Int offset = stmt->Ist.Put.offset;
-			if (offset < ftop_offset + 4 && ftop_offset < offset + MAX_IRTYPE_SIZE) {
-				Int size = sizeofIRType(typeOfIRExpr(irsb->tyenv, stmt->Ist.Put.data));
-				if (ftop_offset < offset + size) {
-					lift_r->uses_x87_stack = True;
-					return;
-				}
-			}
-		} else if (stmt->tag == Ist_WrTmp) {
-			IRExpr *data = stmt->Ist.WrTmp.data;
-			if (data->tag == Iex_GetI) {
-				Int base = data->Iex.GetI.descr->base;
-				if (base == fpreg_offset || base == fptag_offset) {
-					lift_r->uses_x87_stack = True;
-					return;
-				}
-			}
-		} else if (stmt->tag == Ist_Dirty) {
-			if (is_x87_state_helper(stmt->Ist.Dirty.details->cee->name)) {
-				lift_r->uses_x87_stack = True;
-				return;
-			}
+	if (fallthrough_addr == 0xffffffffffffffff) {
+		// for some reason we cannot find the fallthrough addr; just give up
+		return;
+	}
+
+	if (irsb->jumpkind == Ijk_Boring && irsb->next->tag == Iex_Const) {
+		if (irsb->next->Iex.Const.con->tag == Ico_U32 && fallthrough_addr < 0xffffffff && fallthrough_addr == irsb->next->Iex.Const.con->Ico.U32
+			|| irsb->next->Iex.Const.con->tag == Ico_U64 && fallthrough_addr == irsb->next->Iex.Const.con->Ico.U64) {
+			lift_r->is_noop_block = True;
 		}
 	}
 }
