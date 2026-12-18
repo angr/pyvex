@@ -210,6 +210,9 @@ void bind_functions(nb::module_ &m) {
     m.def("register_readonly_region", &register_ro_region,
           nb::sig("def register_readonly_region(start: int, size: int, content: collections.abc.Buffer, /) -> bool"));
     m.def("deregister_all_readonly_regions", &deregister_ro_regions);
+    m.def("register_data_ref_window", [](ULong start, ULong end) { return (bool) register_data_ref_window(start, end); },
+          nb::arg("start"), nb::arg("end"));
+    m.def("deregister_all_data_ref_windows", &deregister_all_data_ref_windows);
     m.def("register_initial_register_value",
           [](UInt offset, UInt size, ULong value) { return (bool) register_initial_register_value(offset, size, value); },
           nb::arg("offset"), nb::arg("size"), nb::arg("value"));

@@ -37,40 +37,6 @@ void remove_noops(
 }
 
 
-void get_exits_and_inst_addrs(
-		IRSB *irsb,
-		VEXLiftResult *lift_r) {
-	Int i, exit_ctr = 0, inst_count = 0;
-	Addr ins_addr = -1;
-	UInt size = 0;
-	for (i = 0; i < irsb->stmts_used; ++i) {
-		IRStmt* stmt = irsb->stmts[i];
-		if (stmt->tag == Ist_Exit) {
-			assert(ins_addr != -1);
-			if (exit_ctr < MAX_EXITS) {
-				lift_r->exits[exit_ctr].ins_addr = ins_addr;
-				lift_r->exits[exit_ctr].stmt_idx = i;
-				lift_r->exits[exit_ctr].stmt = stmt;
-			}
-			exit_ctr += 1;
-		}
-		else if (stmt->tag == Ist_IMark) {
-			ins_addr = stmt->Ist.IMark.addr + stmt->Ist.IMark.delta;
-			size += stmt->Ist.IMark.len;
-			if (inst_count < sizeof(lift_r->inst_addrs) / sizeof(Addr)) {
-				lift_r->inst_addrs[inst_count] = ins_addr;
-			}
-			// inst_count is incremented anyway. If lift_r->insts > 200, the overflowed
-			// instruction addresses will not be written into inst_addrs.
-			inst_count++;
-		}
-	}
-
-	lift_r->exit_count = exit_ctr;
-	lift_r->size = size;
-	lift_r->insts = inst_count;
-}
-
 void get_default_exit_target(
 		IRSB *irsb,
 		VEXLiftResult *lift_r ) {
@@ -222,6 +188,8 @@ Addr get_value_from_const_expr(
 
 /* General map. Shamelessly stolen from ir_opt.c in libVEX */
 
+#define HHW_INITIAL_SIZE 64
+
 typedef
    struct {
       Bool*  inuse;
@@ -229,26 +197,29 @@ typedef
       ULong* val;
       Int    size;
       Int    used;
+      /* The arrays of a map that has not grown yet */
+      Bool   initial_inuse[HHW_INITIAL_SIZE];
+      HWord  initial_key[HHW_INITIAL_SIZE];
+      ULong  initial_val[HHW_INITIAL_SIZE];
    }
    HashHW;
 
-static HashHW* newHHW()
+static void initHHW(HashHW* h)
 {
-   HashHW* h = malloc(sizeof(HashHW));
-   h->size   = 8;
+   h->size   = HHW_INITIAL_SIZE;
    h->used   = 0;
-   h->inuse  = (Bool*)malloc(h->size * sizeof(Bool));
-   h->key    = (HWord*)malloc(h->size * sizeof(HWord));
-   h->val    = (ULong*)malloc(h->size * sizeof(ULong));
-   return h;
+   h->inuse  = h->initial_inuse;
+   h->key    = h->initial_key;
+   h->val    = h->initial_val;
 }
 
 static void freeHHW(HashHW* h)
 {
-	free(h->inuse);
-	free(h->key);
-	free(h->val);
-	free(h);
+	if (h->inuse != h->initial_inuse) {
+		free(h->inuse);
+		free(h->key);
+		free(h->val);
+	}
 }
 
 
@@ -298,11 +269,9 @@ static void addToHHW(HashHW* h, HWord key, ULong val)
       }
       h->used = j;
       h->size *= 2;
-	  free(h->inuse);
+      freeHHW(h);
       h->inuse = inuse2;
-	  free(h->key);
       h->key = key2;
-	  free(h->val);
       h->val = val2;
    }
 
@@ -339,6 +308,83 @@ static UInt mk_key_GetPut ( Int offset, IRType ty )
 }
 
 
+//
+// Data reference windows
+//
+// A data reference with an unknown size is a constant that may or may not be an address. When data reference
+// windows are registered, we only record such a data reference if its address is inside a window. We always
+// record a data reference with a known size.
+//
+
+typedef struct {
+	ULong start;
+	ULong end;
+} Window;
+
+#define MAX_WINDOW_COUNT 1024
+// Sorted by address. No two windows overlap or touch.
+static Window windows[MAX_WINDOW_COUNT];
+static int window_count = 0;
+
+Bool register_data_ref_window(ULong start, ULong end)
+{
+	if (start >= end) {
+		return False;
+	}
+
+	// Merge the new window with windows[lo : hi], which are the windows that overlap or touch it
+	int lo = 0;
+	while (lo < window_count && windows[lo].end < start) {
+		lo++;
+	}
+	int hi = lo;
+	while (hi < window_count && windows[hi].start <= end) {
+		if (windows[hi].start < start) {
+			start = windows[hi].start;
+		}
+		if (windows[hi].end > end) {
+			end = windows[hi].end;
+		}
+		hi++;
+	}
+	if (lo == hi && window_count >= MAX_WINDOW_COUNT) {
+		// Windows are full
+		return False;
+	}
+
+	memmove(&windows[lo + 1], &windows[hi], sizeof(Window) * (window_count - hi));
+	windows[lo].start = start;
+	windows[lo].end = end;
+	window_count += lo + 1 - hi;
+	return True;
+}
+
+void deregister_all_data_ref_windows()
+{
+	window_count = 0;
+}
+
+static Bool in_data_ref_window(Addr addr)
+{
+	int lo = 0, hi = window_count, mid;
+	while (lo != hi) {
+		mid = (lo + hi) / 2;
+		if (windows[mid].end <= addr) {
+			lo = mid + 1;
+		} else {
+			hi = mid;
+		}
+	}
+	return lo < window_count && windows[lo].start <= addr;
+}
+
+#undef MAX_WINDOW_COUNT
+
+// The number of data references that execute_irsb found in the current block, which includes the data references
+// outside the data reference windows. MAX_DATA_REFS limits this number, so the windows do not change which data
+// references of a block are past the limit.
+static Int found_data_ref_count = 0;
+
 void record_data_reference(
 	VEXLiftResult *lift_r,
 	Addr data_addr,
@@ -347,7 +393,11 @@ void record_data_reference(
 	Int stmt_idx,
 	Addr inst_addr) {
 
-	if (lift_r->data_ref_count < MAX_DATA_REFS) {
+	if (found_data_ref_count < MAX_DATA_REFS) {
+		found_data_ref_count++;
+		if (size == 0 && window_count > 0 && !in_data_ref_window(data_addr)) {
+			return;
+		}
 		Int idx = lift_r->data_ref_count;
 		lift_r->data_refs[idx].size = size;
 		lift_r->data_refs[idx].data_addr = data_addr;
@@ -611,7 +661,8 @@ void execute_irsb(
 
 	Int i;
 	Addr inst_addr = -1, next_inst_addr = -1;
-	HashHW* env = newHHW();
+	HashHW env_storage;
+	HashHW* env = &env_storage;
 	TmpValue *tmps = NULL;
 	TmpValue tmp_backingstore[1024];
     // Record the last legitimate constant value. We do not record RdTmp or BinOp results
@@ -625,6 +676,8 @@ void execute_irsb(
 	}
 
 	memset(tmps, 0, irsb->tyenv->types_used * sizeof(TmpValue));
+	initHHW(env);
+	found_data_ref_count = 0;
 
 	// Set initial register values
 	for (i = 0; i < initial_reg_count; ++i) {
@@ -965,64 +1018,6 @@ void execute_irsb(
 	}
 }
 
-/* Determine if the VEX block is an no-op */
-void get_is_noop_block(
-	IRSB *irsb, VEXLiftResult *lift_r
-) {
-	// the block is a noop block if it only has IMark statements **and** it jumps to its immediate successor. VEX will
-	// generate such blocks when opt_level==1 and cross_insn_opt is True.
-
-	// the block is a noop block if it only has IMark statements and IP-setting statements that set the IP to the next
-	// location. VEX will generate such blocks when opt_level==1 and cross_insn_opt is False.
-	Addr fallthrough_addr = 0xffffffffffffffff;
-	Bool has_other_inst = False;
-
-	for (int i = 0; i < irsb->stmts_used; ++i) {
-		IRStmt *stmt = irsb->stmts[i];
-		if (stmt->tag == Ist_IMark) {
-			// update fallthrough_addr; it will be correct upon the last instruction
-			fallthrough_addr = stmt->Ist.IMark.addr + stmt->Ist.IMark.delta + stmt->Ist.IMark.len;
-		} else if (stmt->tag == Ist_NoOp) {
-			// NoOp is a no-op
-		} else if (stmt->tag == Ist_Put) {
-			if (stmt->Ist.Put.data->tag == Iex_Const) {
-				if (irsb->offsIP != stmt->Ist.Put.offset) {
-					// found a register write that is not the same as the pc offset; this is not a noop block
-					lift_r->is_noop_block = False;
-					return;
-				}
-			} else {
-				// found a non-constant register write; this is not a noop block
-				lift_r->is_noop_block = False;
-				return;
-			}
-		} else {
-			has_other_inst = True;
-			break;
-		}
-	}
-	if (has_other_inst) {
-		lift_r->is_noop_block = False;
-		return;
-	}
-
-	if (fallthrough_addr == 0xffffffffffffffff) {
-		// for some reason we cannot find the fallthrough addr; just give up
-		lift_r->is_noop_block = False;
-		return;
-	}
-
-	if (irsb->jumpkind == Ijk_Boring && irsb->next->tag == Iex_Const) {
-		if (irsb->next->Iex.Const.con->tag == Ico_U32 && fallthrough_addr < 0xffffffff && fallthrough_addr == irsb->next->Iex.Const.con->Ico.U32
-			|| irsb->next->Iex.Const.con->tag == Ico_U64 && fallthrough_addr == irsb->next->Iex.Const.con->Ico.U64) {
-			lift_r->is_noop_block = True;
-			return;
-		}
-	}
-
-	lift_r->is_noop_block = False;
-}
-
 // Dirty helpers that reload or reinitialize the x87 state. Each name follows "dirtyhelper_" in the name of the callee.
 static const char *x87_state_helpers[] = {
 	"FLDENV",
@@ -1051,15 +1046,32 @@ static Bool is_x87_state_helper(const HChar *name) {
 	return False;
 }
 
-/* Determine if the VEX block reads or updates the x87 register stack */
-void get_uses_x87_stack(
+// The size of Ity_V512, which is the widest IRType
+#define MAX_IRTYPE_SIZE 64
+
+/* Collect the exits and the instruction addresses of the VEX block, and determine if the block is a no-op and if
+   the block reads or updates the x87 register stack */
+void analyze_statements(
 	IRSB *irsb, VEXLiftResult *lift_r, VexArch guest
 ) {
+	Int i, exit_ctr = 0, inst_count = 0;
+	Addr ins_addr = -1;
+	UInt size = 0;
+
+	// the block is a noop block if it only has IMark statements **and** it jumps to its immediate successor. VEX will
+	// generate such blocks when opt_level==1 and cross_insn_opt is True.
+
+	// the block is a noop block if it only has IMark statements and IP-setting statements that set the IP to the next
+	// location. VEX will generate such blocks when opt_level==1 and cross_insn_opt is False.
+	Addr fallthrough_addr = 0xffffffffffffffff;
+	Bool has_other_inst = False;
+
 	// the block uses the x87 register stack if it writes to ftop, reads an x87 register or an x87 tag relative to
 	// ftop, or calls a dirty helper that reloads or reinitializes the x87 state.
-	Int ftop_offset, fpreg_offset, fptag_offset;
+	Int ftop_offset = 0, fpreg_offset = 0, fptag_offset = 0;
+	Bool has_x87 = True;
+	Bool uses_x87_stack = False;
 
-	lift_r->uses_x87_stack = False;
 	if (guest == VexArchX86) {
 		ftop_offset = offsetof(VexGuestX86State, guest_FTOP);
 		fpreg_offset = offsetof(VexGuestX86State, guest_FPREG);
@@ -1069,32 +1081,93 @@ void get_uses_x87_stack(
 		fpreg_offset = offsetof(VexGuestAMD64State, guest_FPREG);
 		fptag_offset = offsetof(VexGuestAMD64State, guest_FPTAG);
 	} else {
+		has_x87 = False;
+	}
+
+	for (i = 0; i < irsb->stmts_used; ++i) {
+		IRStmt* stmt = irsb->stmts[i];
+		switch (stmt->tag) {
+		case Ist_IMark:
+			ins_addr = stmt->Ist.IMark.addr + stmt->Ist.IMark.delta;
+			size += stmt->Ist.IMark.len;
+			if (inst_count < sizeof(lift_r->inst_addrs) / sizeof(Addr)) {
+				lift_r->inst_addrs[inst_count] = ins_addr;
+			}
+			// inst_count is incremented anyway. If lift_r->insts > 200, the overflowed
+			// instruction addresses will not be written into inst_addrs.
+			inst_count++;
+			// update fallthrough_addr; it will be correct upon the last instruction
+			fallthrough_addr = ins_addr + stmt->Ist.IMark.len;
+			break;
+		case Ist_NoOp:
+			// NoOp is a no-op
+			break;
+		case Ist_Exit:
+			assert(ins_addr != -1);
+			if (exit_ctr < MAX_EXITS) {
+				lift_r->exits[exit_ctr].ins_addr = ins_addr;
+				lift_r->exits[exit_ctr].stmt_idx = i;
+				lift_r->exits[exit_ctr].stmt = stmt;
+			}
+			exit_ctr += 1;
+			has_other_inst = True;
+			break;
+		case Ist_Put:
+			{
+				Int offset = stmt->Ist.Put.offset;
+				if (stmt->Ist.Put.data->tag != Iex_Const || irsb->offsIP != offset) {
+					// found a non-constant register write or a register write that is not the same as the pc
+					// offset; this is not a noop block
+					has_other_inst = True;
+				}
+				if (has_x87 && offset < ftop_offset + 4 && ftop_offset < offset + MAX_IRTYPE_SIZE) {
+					Int put_size = sizeofIRType(typeOfIRExpr(irsb->tyenv, stmt->Ist.Put.data));
+					if (ftop_offset < offset + put_size) {
+						uses_x87_stack = True;
+					}
+				}
+			}
+			break;
+		case Ist_WrTmp:
+			has_other_inst = True;
+			if (has_x87 && stmt->Ist.WrTmp.data->tag == Iex_GetI) {
+				Int base = stmt->Ist.WrTmp.data->Iex.GetI.descr->base;
+				if (base == fpreg_offset || base == fptag_offset) {
+					uses_x87_stack = True;
+				}
+			}
+			break;
+		case Ist_Dirty:
+			has_other_inst = True;
+			if (has_x87 && !uses_x87_stack && is_x87_state_helper(stmt->Ist.Dirty.details->cee->name)) {
+				uses_x87_stack = True;
+			}
+			break;
+		default:
+			has_other_inst = True;
+			break;
+		}
+	}
+
+	lift_r->exit_count = exit_ctr;
+	lift_r->size = size;
+	lift_r->insts = inst_count;
+	lift_r->uses_x87_stack = uses_x87_stack;
+
+	lift_r->is_noop_block = False;
+	if (has_other_inst) {
 		return;
 	}
 
-	for (int i = 0; i < irsb->stmts_used; ++i) {
-		IRStmt *stmt = irsb->stmts[i];
-		if (stmt->tag == Ist_Put) {
-			Int offset = stmt->Ist.Put.offset;
-			Int size = sizeofIRType(typeOfIRExpr(irsb->tyenv, stmt->Ist.Put.data));
-			if (offset < ftop_offset + 4 && ftop_offset < offset + size) {
-				lift_r->uses_x87_stack = True;
-				return;
-			}
-		} else if (stmt->tag == Ist_WrTmp) {
-			IRExpr *data = stmt->Ist.WrTmp.data;
-			if (data->tag == Iex_GetI) {
-				Int base = data->Iex.GetI.descr->base;
-				if (base == fpreg_offset || base == fptag_offset) {
-					lift_r->uses_x87_stack = True;
-					return;
-				}
-			}
-		} else if (stmt->tag == Ist_Dirty) {
-			if (is_x87_state_helper(stmt->Ist.Dirty.details->cee->name)) {
-				lift_r->uses_x87_stack = True;
-				return;
-			}
+	if (fallthrough_addr == 0xffffffffffffffff) {
+		// for some reason we cannot find the fallthrough addr; just give up
+		return;
+	}
+
+	if (irsb->jumpkind == Ijk_Boring && irsb->next->tag == Iex_Const) {
+		if (irsb->next->Iex.Const.con->tag == Ico_U32 && fallthrough_addr < 0xffffffff && fallthrough_addr == irsb->next->Iex.Const.con->Ico.U32
+			|| irsb->next->Iex.Const.con->tag == Ico_U64 && fallthrough_addr == irsb->next->Iex.Const.con->Ico.U64) {
+			lift_r->is_noop_block = True;
 		}
 	}
 }
