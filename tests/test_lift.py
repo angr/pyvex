@@ -126,6 +126,22 @@ class TestLift(unittest.TestCase):
             assert irsb.jumpkind == ref.jumpkind
             assert str(irsb) == str(ref)
 
+    def test_skipstmts_division_exits(self):
+        cases = [
+            # idiv ecx; test eax, eax; jne 0x100b
+            (pyvex.ARCH_AMD64, bytes.fromhex("f7f985c07505"), 0x1000, 0),
+            # sdiv r0, r0, r1; cbz r0, 0x1008; bx lr
+            (pyvex.ARCH_ARM_LE, bytes.fromhex("90fbf1f000b17047"), 0x1001, 1),
+        ]
+        for arch, data, addr, bytes_offset in cases:
+            full = lift(data, addr, arch, bytes_offset=bytes_offset, opt_level=1)
+            skip = lift(data, addr, arch, bytes_offset=bytes_offset, opt_level=1, skip_stmts=True)
+            assert not skip.has_statements
+            full_exits = [(a, i, s.jumpkind, s.dst.value) for a, i, s in full.exit_statements]
+            skip_exits = [(a, i, s.jumpkind, s.dst.value) for a, i, s in skip.exit_statements]
+            assert full_exits[0][2] == "Ijk_SigFPE_IntDiv"
+            assert skip_exits == full_exits
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -1,6 +1,6 @@
 #include "pyvex.h"
 
-void arm_post_processor_determine_calls(Addr irsb_addr, Int irsb_size, Int irsb_insts, IRSB *irsb);
+void arm_post_processor_determine_calls(IRSB *irsb);
 void mips32_post_processor_fix_unconditional_exit(IRSB *irsb);
 
 void remove_noops(IRSB* irsb);

@@ -25,9 +25,6 @@
 //   PUT(lr) = t2
 //
 void arm_post_processor_determine_calls(
-	Addr irsb_addr,  // Address of this IRSB
-	Int irsb_size,  // Size of this IRSB
-	Int irsb_insts,  // Number of instructions
 	IRSB *irsb) {
 
 // Offset to the link register
@@ -62,13 +59,21 @@ void arm_post_processor_determine_calls(
 	Int inst_ctr = 0;
 	Int has_exit = 0;
 	IRStmt *other_exit = NULL;
-	Addr next_irsb_addr = (irsb_addr & (~1)) + irsb_size; // Clear the least significant bit
-	Int is_thumb_mode = irsb_addr & 1;
+	Int has_imark = 0;
+	Addr irsb_addr = 0;  // Address of this IRSB
+	Int irsb_size = 0;  // Size of this IRSB
 
     // if we pop {..,lr,...}; b xxx, I bet this isn't a boring jump!
     for (i = 0; i < irsb->stmts_used; ++i) {
 		IRStmt *stmt = irsb->stmts[i];
-		if (stmt->tag == Ist_Exit){
+		if (stmt->tag == Ist_IMark) {
+			if (!has_imark) {
+				irsb_addr = stmt->Ist.IMark.addr + stmt->Ist.IMark.delta;
+				has_imark = 1;
+			}
+			irsb_size += stmt->Ist.IMark.len;
+		}
+		else if (stmt->tag == Ist_Exit){
 		    // HACK: FIXME: BLCC and friends set the default exit to Ijk_Boring
 		    // Yet, the call is there, and it's just fine.
 		    // We assume if the block has an exit AND lr stores PC, we're probably
@@ -78,6 +83,11 @@ void arm_post_processor_determine_calls(
 		    other_exit = stmt;
 		}
     }
+	if (!has_imark) {
+		return;
+	}
+	Addr next_irsb_addr = (irsb_addr & (~1)) + irsb_size; // Clear the least significant bit
+	Int is_thumb_mode = irsb_addr & 1;
 
 
 	for (i = 0; i < irsb->stmts_used; ++i) {
