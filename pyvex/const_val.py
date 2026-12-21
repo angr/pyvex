@@ -1,3 +1,6 @@
+from .native import pvc
+
+
 class ConstVal:
     """
     A constant value object. Indicates a constant value assignment to a VEX tmp variable.
@@ -18,9 +21,9 @@ class ConstVal:
         self.value = value
         self.stmt_idx = stmt_idx
 
-    def __repr__(self):
+    def __repr__(self) -> str:
         return f"<ConstVal {self.tmp} = {self.value:#x} @ {self.stmt_idx}>"
 
     @classmethod
-    def from_c(cls, r):
+    def from_c(cls, r: pvc.ConstVal) -> "ConstVal":
         return cls(r.tmp, r.value, r.stmt_idx)
