@@ -224,7 +224,12 @@ class IRSB(VEXObject):
         invalid_vals = (0xFFFFFFFF, -1)
 
         new_size = self.size + extendwith.size
-        new_instructions = self.instructions + extendwith.instructions
+        new_instruction_addresses = self.instruction_addresses
+        if self.jumpkind == "Ijk_NoDecode" and new_instruction_addresses[-1:] == extendwith.instruction_addresses[:1]:
+            # The current IRSB ends at an instruction that VEX does not decode, and the appended IRSB starts with the
+            # same instruction, so we only keep its address once
+            new_instruction_addresses = new_instruction_addresses[:-1]
+        new_instruction_addresses += extendwith.instruction_addresses
         new_direct_next = extendwith.direct_next
 
         def convert_tmp(tmp):
@@ -280,7 +285,8 @@ class IRSB(VEXObject):
         self.next = extendwith.next
         self.jumpkind = extendwith.jumpkind
         self._size = new_size
-        self._instructions = new_instructions
+        self._instructions = len(new_instruction_addresses)
+        self._instruction_addresses = new_instruction_addresses
         self._direct_next = new_direct_next
         self.uses_x87_stack = self.uses_x87_stack or extendwith.uses_x87_stack
 
