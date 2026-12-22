@@ -289,6 +289,19 @@ class Instruction_CDP(Instruction):
         log.debug("Ignoring CDP instruction at %#x.", self.addr)
 
 
+class Instruction_CPS(Instruction):
+    name = "CPS"
+    bin_format = "111100010000ooM00000000AIF0mmmmm"
+    # o = Whether the interrupts are enabled, disabled, or not changed
+    # M = Whether the processor mode is changed
+    # A, I, F = Interrupts to enable or disable
+    # m = Processor mode
+
+    def compute_result(self):  # pylint: disable=arguments-differ
+        # TODO VEX does not model the interrupt mask bits and the processor mode
+        log.debug("Ignoring CPS instruction at %#x.", self.addr)
+
+
 ##
 ## Thumb! (ugh)
 ##
@@ -806,6 +819,7 @@ class ARMSpotter(GymratLifter):
         Instruction_STC,
         Instruction_LDC,
         Instruction_CDP,
+        Instruction_CPS,
     ]
     thumb_instrs = [
         Instruction_tCPSID,
