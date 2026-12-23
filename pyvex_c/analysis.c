@@ -926,8 +926,15 @@ void execute_irsb(
 
 				IRExpr *data = stmt->Ist.Put.data;
 				if (data->tag == Iex_Const) {
-					Addr v = get_const_and_record(lift_r, data, 0, Dt_Unknown, i, inst_addr, next_inst_addr, collect_data_refs);
-					if (v != -1 && v != next_inst_addr) {
+					Addr skip_addr = next_inst_addr;
+					if ((guest == VexArchMIPS32 || guest == VexArchMIPS64) &&
+							is_int_const(data->Iex.Const.con) &&
+							get_value_from_const_expr(data->Iex.Const.con) == inst_addr + 8) {
+						// The return address of a call is the address after the delay slot
+						skip_addr = inst_addr + 8;
+					}
+					Addr v = get_const_and_record(lift_r, data, 0, Dt_Unknown, i, inst_addr, skip_addr, collect_data_refs);
+					if (v != -1 && v != skip_addr) {
 						last_const_value = v;
 					}
 					UInt key = mk_key_GetPut(stmt->Ist.Put.offset, typeOfIRExpr(irsb->tyenv, data));
