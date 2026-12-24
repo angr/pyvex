@@ -249,6 +249,7 @@ static void vex_prepare_vai(VexArch arch, VexArchInfo *vai) {
 							VEX_HWCAPS_AMD64_CX16 |
 							VEX_HWCAPS_AMD64_LZCNT |
 							VEX_HWCAPS_AMD64_AVX |
+							VEX_HWCAPS_AMD64_F16C |
 							VEX_HWCAPS_AMD64_RDTSCP |
 							VEX_HWCAPS_AMD64_BMI |
 							VEX_HWCAPS_AMD64_AVX2
