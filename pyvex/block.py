@@ -9,6 +9,7 @@ from .data_ref import DataRef
 from .enums import VEXObject
 from .errors import SkipStatementsError
 from .expr import Const, RdTmp
+from .native import pvc
 from .stmt import (
     CAS,
     LLSC,
@@ -224,7 +225,12 @@ class IRSB(VEXObject):
         invalid_vals = (0xFFFFFFFF, -1)
 
         new_size = self.size + extendwith.size
-        new_instructions = self.instructions + extendwith.instructions
+        new_instruction_addresses = self.instruction_addresses
+        if self.jumpkind == "Ijk_NoDecode" and new_instruction_addresses[-1:] == extendwith.instruction_addresses[:1]:
+            # The current IRSB ends at an instruction that VEX does not decode, and the appended IRSB starts with the
+            # same instruction, so we only keep its address once
+            new_instruction_addresses = new_instruction_addresses[:-1]
+        new_instruction_addresses += extendwith.instruction_addresses
         new_direct_next = extendwith.direct_next
 
         def convert_tmp(tmp):
@@ -280,7 +286,8 @@ class IRSB(VEXObject):
         self.next = extendwith.next
         self.jumpkind = extendwith.jumpkind
         self._size = new_size
-        self._instructions = new_instructions
+        self._instructions = len(new_instruction_addresses)
+        self._instruction_addresses = new_instruction_addresses
         self._direct_next = new_direct_next
         self.uses_x87_stack = self.uses_x87_stack or extendwith.uses_x87_stack
 
@@ -647,12 +654,12 @@ class IRTypeEnv(VEXObject):
 
     __slots__ = ["types", "wordty"]
 
-    def __init__(self, arch, types=None):
+    def __init__(self, arch: Arch, types: list[str] | None = None):
         VEXObject.__init__(self)
         self.types = [] if types is None else types
         self.wordty = "Ity_I%d" % arch.bits
 
-    def __str__(self):
+    def __str__(self) -> str:
         return " ".join(("t%d:%s" % (i, t)) for i, t in enumerate(self.types))
 
     def lookup(self, tmp: int) -> str:
@@ -664,10 +671,10 @@ class IRTypeEnv(VEXObject):
             raise IndexError(tmp)
         return self.types[tmp]
 
-    def sizeof(self, tmp):
+    def sizeof(self, tmp: int) -> int:
         return get_type_size(self.lookup(tmp))
 
-    def add(self, ty):
+    def add(self, ty: str) -> int:
         """
         Add a new tmp of type `ty` to the environment. Returns the number of the new tmp.
         """
@@ -675,14 +682,14 @@ class IRTypeEnv(VEXObject):
         return self.types_used - 1
 
     @property
-    def types_used(self):
+    def types_used(self) -> int:
         return len(self.types)
 
     @staticmethod
-    def _from_c(arch, c_tyenv):
+    def _from_c(arch: Arch, c_tyenv: pvc.IRTypeEnv) -> "IRTypeEnv":
         return IRTypeEnv(arch, [get_enum_from_int(ty, "IRType") for ty in c_tyenv.types])
 
-    def typecheck(self):
+    def typecheck(self) -> bool:
         for ty in self.types:
             try:
                 get_type_size(ty)

@@ -1,4 +1,7 @@
-def data_ref_type_str(dref_enum):
+from .native import pvc
+
+
+def data_ref_type_str(dref_enum: int) -> str:
     """
     Translate an ``enum DataRefTypes`` value into a string representation.
     """
@@ -27,7 +30,7 @@ class DataRef:
 
     __slots__ = ("data_addr", "data_size", "data_type", "stmt_idx", "ins_addr")
 
-    def __init__(self, data_addr, data_size, data_type, stmt_idx, ins_addr):
+    def __init__(self, data_addr: int, data_size: int, data_type: int, stmt_idx: int, ins_addr: int):
         self.data_addr = data_addr
         self.data_size = data_size
         self.data_type = data_type
@@ -35,13 +38,13 @@ class DataRef:
         self.ins_addr = ins_addr
 
     @property
-    def data_type_str(self):
+    def data_type_str(self) -> str:
         """
         The data ref type as a string, "unknown" "integer" "fp" or "INVALID"
         """
         return data_ref_type_str(self.data_type)
 
-    def __repr__(self):
+    def __repr__(self) -> str:
         return "<DataRef accessing %#x %s:%d at %#x:%d>" % (
             self.data_addr,
             data_ref_type_str(self.data_type),
@@ -51,5 +54,5 @@ class DataRef:
         )
 
     @classmethod
-    def from_c(cls, r):
+    def from_c(cls, r: pvc.DataRef) -> "DataRef":
         return cls(r.data_addr, r.size, r.data_type, r.stmt_idx, r.ins_addr)
