@@ -126,6 +126,26 @@ class TestLift(unittest.TestCase):
             assert irsb.jumpkind == ref.jumpkind
             assert str(irsb) == str(ref)
 
+    def test_lift_continues_after_nodecode_with_buffers(self):
+        # libVEX does not decode swapgs, so the lift continues after the first two nops
+        code = b"\x90\x90\x0f\x01\xf8\x90\xc3"
+        expected = lift(code, 0x1000, pyvex.ARCH_AMD64)
+        assert expected.size == len(code)
+        assert expected.instructions == 5
+        assert expected.jumpkind == "Ijk_Ret"
+        for data in (bytearray(code), memoryview(code), array.array("B", code)):
+            block = lift(data, 0x1000, pyvex.ARCH_AMD64)
+            assert str(block) == str(expected)
+
+        # The items of this memoryview are four bytes wide
+        wide = memoryview(code + b"\xcc").cast("I")
+        block = lift(wide, 0x1000, pyvex.ARCH_AMD64, max_bytes=len(code))
+        assert str(block) == str(expected)
+
+        padded = b"\xcc" * 3 + code + b"\xcc" * 16
+        block = lift(padded, 0x1000, pyvex.ARCH_AMD64, max_bytes=len(code), bytes_offset=3)
+        assert str(block) == str(expected)
+
     def test_skipstmts_division_exits(self):
         cases = [
             # idiv ecx; test eax, eax; jne 0x100b
